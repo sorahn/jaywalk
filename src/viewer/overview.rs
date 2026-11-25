@@ -1,5 +1,5 @@
 //! One coherent overview per comparison, built in the background and reused
-//! while visiting files. The unified widget owns folding, selection and copy.
+//! while visiting files. The diff widget owns folding, selection and copy.
 use super::*;
 use gpui::component::Sizable;
 use gpui::component::diff::DiffAnnotation;
@@ -120,6 +120,7 @@ struct LoadedOverview {
 }
 #[derive(Default)]
 pub(super) struct OverviewState {
+    mode: DiffMode,
     requested: Option<Request>,
     expanded_messages: HashSet<String>,
     current: Option<LoadedOverview>,
@@ -129,6 +130,13 @@ pub(super) struct OverviewState {
     restore_offset: Option<ListOffset>,
     restore_collapsed: HashSet<String>,
     pending_file: Option<(ComparisonIdentity, String)>,
+    file_jump: Option<FileJump>,
+}
+
+#[derive(Clone, Copy)]
+enum FileJump {
+    AwaitingLayout,
+    AtScrollOffset(ListOffset),
 }
 #[derive(Clone)]
 pub(super) struct OverviewCheckpoint {
@@ -137,6 +145,71 @@ pub(super) struct OverviewCheckpoint {
     horizontal: Pixels,
 }
 impl Viewer {
+    pub(super) fn overview_view_mode(&self) -> ViewMode {
+        if self.overview.mode == DiffMode::Split {
+            ViewMode::SideBySide
+        } else {
+            ViewMode::Inline
+        }
+    }
+
+    pub(super) fn set_overview_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        if mode == ViewMode::Fluid || mode == self.overview_view_mode() {
+            return;
+        }
+        self.overview.mode = standard_mode(mode);
+        if let Some(loaded) = &self.overview.current {
+            loaded
+                .state
+                .update(cx, |state, cx| state.set_mode(self.overview.mode, cx));
+        }
+        cx.notify();
+    }
+
+    fn overview_navigation_state<'a>(&self, cx: &'a App) -> Option<&'a DiffState> {
+        if matches!(self.comparison_state(), LoadState::Loading) {
+            return None;
+        }
+        let loaded = self.overview.current.as_ref()?;
+        (loaded.request.source == self.comparison()?.identity()).then(|| loaded.state.read(cx))
+    }
+
+    pub(super) fn overview_file_position(&self, cx: &App) -> Option<(usize, usize)> {
+        let state = self.overview_navigation_state(cx)?;
+        let files = state.files();
+        if files.is_empty() {
+            return None;
+        }
+        let path = self
+            .browser
+            .reading
+            .as_deref()
+            .or_else(|| state.viewport_file().map(AsRef::as_ref));
+        let index =
+            path.and_then(|path| files.iter().position(|file| file.path().as_ref() == path));
+        Some((index.unwrap_or(0), files.len()))
+    }
+
+    pub(super) fn navigate_overview_file_relative(
+        &mut self,
+        direction: isize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((index, total)) = self.overview_file_position(cx) else {
+            return;
+        };
+        let Some(target) = index
+            .checked_add_signed(direction)
+            .filter(|&target| target < total)
+        else {
+            return;
+        };
+        if let Some(state) = self.overview_navigation_state(cx) {
+            let path = state.files()[target].path().clone();
+            self.navigate_overview_file(&path, cx);
+        }
+    }
+
     pub(super) fn navigate_overview_file(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
         if self.selected_file.is_some() || matches!(self.comparison_state(), LoadState::Loading) {
             return false;
@@ -161,6 +234,7 @@ impl Viewer {
             loaded
                 .state
                 .update(cx, |state, cx| state.scroll_to_file(path, cx));
+            self.overview.file_jump = Some(FileJump::AwaitingLayout);
         } else {
             self.overview.pending_file = Some((identity, path.to_owned()));
         }
@@ -198,6 +272,7 @@ impl Viewer {
         if let Some(checkpoint) = checkpoint {
             checkpoint.loaded.state.update(cx, |state, cx| {
                 state.restore_viewport_offset(checkpoint.offset, cx);
+                state.set_mode(self.overview.mode, cx);
                 state.scroll_horizontal(checkpoint.horizontal - state.horizontal_offset(), cx);
             });
             if checkpoint.loaded.request.tab_size != self.settings.editor.tab_size {
@@ -248,6 +323,7 @@ impl Viewer {
         }
     }
     pub(super) fn navigate_overview_change(&mut self, direction: i32, cx: &mut Context<Self>) {
+        self.overview.file_jump = None;
         if let Some(loaded) = &self.overview.current {
             loaded.state.update(cx, |state, cx| {
                 if direction < 0 {
@@ -274,6 +350,7 @@ impl Viewer {
     }
 
     pub(super) fn invalidate_overview(&mut self) {
+        self.overview.file_jump = None;
         self.overview.requested = None;
         self.overview.generation += 1;
         self.overview.task = None;
@@ -348,12 +425,19 @@ impl Viewer {
                     Ok(prepared) => {
                         let additions = prepared.documents.iter().map(DiffFile::additions).sum();
                         let deletions = prepared.documents.iter().map(DiffFile::deletions).sum();
-                        let context = viewer.settings.overview.context_lines;
+                        let context = viewer
+                            .overview
+                            .current
+                            .as_ref()
+                            .filter(|loaded| loaded.request.source == request.source)
+                            .map_or(Some(viewer.settings.overview.context_lines), |loaded| {
+                                loaded.state.read(cx).context_lines()
+                            });
                         let expansion = viewer.settings.overview.expansion_lines;
                         let state = cx.new(|cx| {
                             DiffState::new(prepared.documents, cx)
-                                .with_mode(DiffMode::Unified)
-                                .with_context_lines(Some(context))
+                                .with_mode(viewer.overview.mode)
+                                .with_context_lines(context)
                                 .with_expansion_lines(expansion)
                         });
                         let collapsed = std::mem::take(&mut viewer.overview.restore_collapsed);
@@ -478,9 +562,6 @@ impl Viewer {
             .commit
             .as_ref()
             .map(|commit| format!("{} · {}", commit.author, commit.timestamp));
-        let state = loaded.state.clone();
-        let context = self.settings.overview.context_lines;
-        let full = loaded.state.read(cx).context_lines().is_none();
         let standalone = loaded.files.is_empty();
         let max_height = self.settings.overview.message_max_height;
         let title = title.to_owned();
@@ -509,7 +590,6 @@ impl Viewer {
             .map(|s| s.review.aggregate.identity());
         let status = self.pr_status.presentation(status_key.as_ref());
         let expanded = move |cx: &App| {
-            let state = state.clone();
             let mut header = div()
                 .id("overview-message")
                 .v_flex()
@@ -533,29 +613,6 @@ impl Viewer {
                                 .text_sm()
                                 .truncate()
                                 .child(summary.clone()),
-                        )
-                        .child(
-                            Button::new("overview-context")
-                                .ghost()
-                                .small()
-                                .label(if full {
-                                    "Fold unchanged lines"
-                                } else {
-                                    "Show full files"
-                                })
-                                .command_hint(if full {
-                                    jaywalk::commands::CommandId::OverviewContext
-                                } else {
-                                    jaywalk::commands::CommandId::OverviewFull
-                                })
-                                .on_click(move |_, _, cx| {
-                                    state.update(cx, |state, cx| {
-                                        state.set_context_lines(
-                                            if full { Some(context) } else { None },
-                                            cx,
-                                        )
-                                    })
-                                }),
                         ),
                 );
             if let Some(metadata) = &hosted {
@@ -711,27 +768,51 @@ impl Viewer {
         let tracking = canvas(
             |_, _, _| (),
             move |_, _, window, cx| {
-                let path = state.read(cx).viewport_file().map(ToString::to_string);
                 let Some(viewer) = tracking_viewer.upgrade() else {
                     return;
                 };
-                if viewer.read(cx).selected_file.is_some()
-                    || viewer.read(cx).browser.reading == path
+                let view = viewer.read(cx);
+                let diff_state = state.read(cx);
+                if view.selected_file.is_some()
+                    || match view.overview.file_jump {
+                        Some(FileJump::AwaitingLayout) => false,
+                        Some(FileJump::AtScrollOffset(offset)) => {
+                            offset == diff_state.viewport_offset()
+                        }
+                        None => {
+                            view.browser.reading.as_deref()
+                                == diff_state.viewport_file().map(AsRef::as_ref)
+                        }
+                    }
                 {
                     return;
                 }
-                let state_id = state.entity_id();
-                let viewer = tracking_viewer.clone();
+                let state = state.clone();
                 window.defer(cx, move |_, cx| {
-                    let _ = viewer.update(cx, |viewer, cx| {
-                        if viewer.selected_file.is_none()
-                            && viewer
+                    viewer.update(cx, |viewer, cx| {
+                        if viewer.selected_file.is_some()
+                            || viewer
                                 .overview
                                 .current
                                 .as_ref()
-                                .is_some_and(|loaded| loaded.state.entity_id() == state_id)
+                                .is_none_or(|loaded| loaded.state != state)
                         {
-                            viewer.track_overview_file(path, cx);
+                            return;
+                        }
+                        let diff_state = state.read(cx);
+                        let offset = diff_state.viewport_offset();
+                        match viewer.overview.file_jump {
+                            Some(FileJump::AwaitingLayout) => {
+                                // A short file at the end may be visible without reaching
+                                // the top. Keep the jump target until the viewport moves.
+                                viewer.overview.file_jump = Some(FileJump::AtScrollOffset(offset));
+                            }
+                            Some(FileJump::AtScrollOffset(previous)) if previous == offset => {}
+                            _ => {
+                                let path = diff_state.viewport_file().map(ToString::to_string);
+                                viewer.overview.file_jump = None;
+                                viewer.track_overview_file(path, cx);
+                            }
                         }
                     });
                 });
@@ -981,6 +1062,13 @@ fn render_series(
 }
 
 impl Viewer {
+    pub(super) fn overview_folded(&self, cx: &App) -> Option<bool> {
+        let loaded = self.overview.current.as_ref()?;
+        let comparison = self.comparison()?;
+        (comparison.identity() == loaded.request.source && !loaded.files.is_empty())
+            .then(|| loaded.state.read(cx).context_lines().is_some())
+    }
+
     pub(super) fn overview_action(
         &mut self,
         command: jaywalk::commands::CommandId,

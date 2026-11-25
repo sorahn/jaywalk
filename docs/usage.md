@@ -94,11 +94,23 @@ comparison that changes the file replaces it with the new diff.
 
 ## Diff views and panels
 
-The footer switches between inline, aligned side-by-side, and Fluid views.
-Fluid keeps independent document heights and connects corresponding changes;
-the attachment can slide along a large block as you scroll. The nearby wrap
-control applies to the code views. With wrapping off, Shift+scroll or a horizontal
-trackpad gesture scrolls both panes horizontally, each stopping at its own end.
+The viewer footer has four groups:
+
+- **Comparison status** shows the source and comparison scope at the left. Hover
+  the status indicator for details when it is visible.
+- **View mode** is the centered Inline, Side-by-side, and Fluid switcher for
+  file diffs and Overview. Overview remembers its own mode and disables Fluid.
+  On narrow windows, these choices are in the Display options menu.
+- **Display options** holds wrap, folding, invisible characters, whitespace
+  filters, and the options menu. Overview and the file diff share its position.
+- **Change navigation** anchors the change counter and previous/next arrows
+  at the right. In Overview, the counter shows `File X of Y` and the arrows jump
+  between file sections.
+
+Fluid keeps independent document heights and connects corresponding changes.
+The attachment can slide along a large block as you scroll. With wrapping off,
+Shift+scroll or a horizontal trackpad gesture scrolls both panes horizontally,
+each stopping at its own end.
 
 Newly opened changed files reveal their first change. Returning to a file keeps
 its reading position. Previous/next change controls navigate the diff; in Fluid,

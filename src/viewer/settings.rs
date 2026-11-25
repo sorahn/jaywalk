@@ -266,6 +266,9 @@ impl Viewer {
         let old_preferences = previous.diff.preferences();
         let new_preferences = self.settings.diff.preferences();
         let before = self.diff_preferences;
+        if old_preferences.comparison != new_preferences.comparison {
+            self.bypassed_filters = None;
+        }
         if old_preferences.comparison.whitespace != new_preferences.comparison.whitespace {
             self.diff_preferences.comparison.whitespace = new_preferences.comparison.whitespace;
         }
@@ -283,6 +286,11 @@ impl Viewer {
         }
         if old_preferences.word_highlight != new_preferences.word_highlight {
             self.diff_preferences.word_highlight = new_preferences.word_highlight;
+        }
+        if old_preferences.show_whitespace != new_preferences.show_whitespace
+            || old_preferences.show_line_endings != new_preferences.show_line_endings
+        {
+            self.hidden_invisibles = None;
         }
         if old_preferences.show_whitespace != new_preferences.show_whitespace {
             self.diff_preferences.show_whitespace = new_preferences.show_whitespace;

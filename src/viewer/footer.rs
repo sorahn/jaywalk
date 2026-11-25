@@ -1,8 +1,10 @@
-//! Footer controls follow panel placement while the diff group follows the workspace edge.
+//! Footer controls follow panel placement, with the diff view toggle centered.
 use super::*;
 use gpui::component::Sizable;
-use gpui::component::menu::DropdownMenu as _;
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+mod options;
 use gpui::prelude::FluentBuilder;
+use jaywalk::commands::CommandId as C;
 use jaywalk::panel_layout::Side;
 use jaywalk::theme::{Part, Surface};
 
@@ -29,6 +31,8 @@ fn drawer_slots(widths: &[Option<f32>], compact: f32) -> Vec<f32> {
 
 impl Viewer {
     pub(super) fn render_footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let (view_toggle, diff_controls) = self.render_diff_controls(window, cx);
+        let has_view_toggle = view_toggle.is_some();
         div()
             .h_flex()
             .items_center()
@@ -64,11 +68,13 @@ impl Viewer {
                     .gap(crate::spacing::interactive(cx))
                     .child(
                         div()
+                            .debug_selector(|| "comparison-status".into())
                             .h_flex()
                             .items_center()
                             .gap(crate::spacing::edge(cx))
                             .flex_1()
                             .min_w_0()
+                            .child(self.render_status_indicator(cx))
                             .child(div().min_w_0().truncate().child(format!(
                                 "{}  |  {}",
                                 if self.is_hosted_review() {
@@ -85,14 +91,23 @@ impl Viewer {
                                     "Read-only jj snapshot"
                                 },
                                 self.scope_label()
-                            )))
-                            .children(self.status_notice(cx)),
+                            ))),
                     )
-                    .child(self.render_diff_controls(window, cx))
-                    .children(
-                        self.bottom_timeline_state()
-                            .is_some()
-                            .then(|| self.render_timeline_toggle(cx)),
+                    .children(view_toggle)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(crate::spacing::interactive(cx))
+                            .when(has_view_toggle, |slot| slot.flex_1().min_w_0())
+                            .when(!has_view_toggle, |slot| slot.flex_shrink_0())
+                            .child(diff_controls)
+                            .children(
+                                self.bottom_timeline_state()
+                                    .is_some()
+                                    .then(|| self.render_timeline_toggle(cx)),
+                            ),
                     ),
             )
             .child(self.render_drawer_footer(Side::Right, cx))
@@ -198,7 +213,7 @@ impl Viewer {
             .into_any_element()
     }
 
-    fn render_word_wrap_toggle(&self, wrap: bool, cx: &Context<Self>) -> Button {
+    fn render_word_wrap_toggle(&self, wrap: bool, ready: bool, cx: &Context<Self>) -> Button {
         Button::new("word-wrap")
             .debug_selector(|| "word-wrap".into())
             .ghost()
@@ -207,15 +222,19 @@ impl Viewer {
             .icon(crate::appearance::active_icon(IconName::TextWrap, wrap, cx))
             .command_tooltip("Word wrap", jaywalk::commands::CommandId::ToggleWrap)
             .toggled(wrap)
+            .disabled(!ready)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_wrap(window, cx)))
     }
 
-    fn render_diff_controls(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.selected_file.is_none() {
-            return self
-                .render_word_wrap_toggle(self.wrapping.inline, cx)
-                .into_any_element();
-        }
+    fn render_diff_controls(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, AnyElement) {
+        let overview = self.selected_file.is_none();
+        let overview_folded = overview.then(|| self.overview_folded(cx)).flatten();
+        let code = self.code();
+        let ready = overview_folded.is_some() || code.is_some();
         let drawer_width: f32 = [Side::Left, Side::Right]
             .into_iter()
             .flat_map(|side| self.drawer_footer_slots(side, cx))
@@ -224,16 +243,197 @@ impl Viewer {
         let available = f32::from(window.bounds().size.width)
             - drawer_width
             - 2. * f32::from(crate::spacing::edge(cx));
-        let compact = available
-            < self.settings.ui.footer_font_size * 30.
-                + self.settings.ui.footer_control_height * 5.
-                + self.settings.ui.spacing.interactive_px() * 4.
-                + self.settings.ui.spacing.edge_px();
+        let control_height = self.settings.ui.footer_control_height;
+        let ui = &self.settings.ui;
+        let wide_counter = self.change_counter_width(false, window, cx);
+        let right_controls_width = control_height
+            * if self.bottom_timeline_state().is_some() {
+                8.
+            } else {
+                7.
+            }
+            + f32::from(wide_counter)
+            + ui.spacing.interactive_px() * 5.
+            + ui.spacing.edge_px() * 3.;
+        let centered_width = 2. * right_controls_width
+            + 3. * control_height
+            + ui.spacing.edge_px()
+            + ui.spacing.interactive_px() * 2.;
+        let compact = available < centered_width;
+        let counter_width = if compact {
+            self.change_counter_width(true, window, cx)
+        } else {
+            wide_counter
+        };
+        let change_navigation = div()
+            .debug_selector(|| "change-navigation".into())
+            .h_flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(crate::spacing::interactive(cx))
+            .w(counter_width + px(2. * control_height + 2. * ui.spacing.interactive_px()));
         let focus = self.focus.clone();
-        let view = self.view.effective();
-        let wrap = self.wrapping.enabled(view);
+        let view = if overview {
+            self.overview_view_mode()
+        } else {
+            self.view.effective()
+        };
+        let wrap = self
+            .wrapping
+            .enabled(if overview { ViewMode::Inline } else { view });
         let line_numbers = self.line_numbers;
-        let collapsed = self.standard_context_collapsed();
+        let collapsed = overview_folded.unwrap_or_else(|| self.standard_context_collapsed());
+        let can_fold = overview_folded.is_some()
+            || (view != ViewMode::Fluid
+                && code.is_some_and(|code| matches!(code.standard, Ok(Some(_)))));
+        let fold_command = if !overview {
+            C::ToggleUnchangedLines
+        } else if collapsed {
+            C::OverviewFull
+        } else {
+            C::OverviewContext
+        };
+        let fold_label = if collapsed {
+            "Show full text"
+        } else {
+            "Fold unchanged lines"
+        };
+        let preferences = self.diff_preferences;
+        let menu_button = Button::new("diff-controls-menu")
+            .ghost()
+            .compact()
+            .debug_selector(|| "diff-controls-menu".into())
+            .with_size(px(self.settings.ui.footer_control_height))
+            .icon(IconName::Ellipsis)
+            .disabled(!ready)
+            .tooltip("Diff display options")
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu.action_context(focus.clone());
+                if compact {
+                    menu = context_menu::command_entries(menu, &[(C::ToggleWrap, wrap)]).item(
+                        PopupMenuItem::new(fold_label)
+                            .checked(collapsed)
+                            .disabled(!can_fold)
+                            .action(Box::new(commands::ExecuteCommand {
+                                command: fold_command,
+                            })),
+                    );
+                    menu = context_menu::command_entries(
+                        menu,
+                        &[
+                            (C::ViewInline, view == ViewMode::Inline),
+                            (C::ViewSideBySide, view == ViewMode::SideBySide),
+                        ],
+                    )
+                    .menu_with_check_and_disabled(
+                        C::ViewFluid.label(),
+                        view == ViewMode::Fluid,
+                        Box::new(commands::ExecuteCommand {
+                            command: C::ViewFluid,
+                        }),
+                        overview,
+                    );
+                    menu = menu.separator();
+                }
+                context_menu::command_entries(
+                    menu,
+                    &[
+                        (C::ToggleLineNumbers, line_numbers),
+                        (C::ToggleWordHighlight, preferences.word_highlight),
+                        (
+                            C::ToggleWhitespaceErrors,
+                            preferences.highlight_whitespace_errors,
+                        ),
+                    ],
+                )
+            });
+        let display_options = div()
+            .debug_selector(|| "display-options".into())
+            .h_flex()
+            .items_center()
+            .gap(crate::spacing::interactive(cx))
+            .when(!compact, |options| {
+                options
+                    .child(self.render_word_wrap_toggle(wrap, ready, cx))
+                    .child(
+                        Button::new("file-context")
+                            .debug_selector(|| "file-context".into())
+                            .ghost()
+                            .compact()
+                            .with_size(px(self.settings.ui.footer_control_height))
+                            .icon(crate::appearance::active_icon(
+                                IconName::FoldVertical,
+                                collapsed,
+                                cx,
+                            ))
+                            .command_tooltip(
+                                if can_fold {
+                                    fold_label
+                                } else {
+                                    "Folding unavailable in this view"
+                                },
+                                fold_command,
+                            )
+                            .disabled(!can_fold)
+                            .toggled(collapsed)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.execute_command(fold_command, window, cx)
+                            })),
+                    )
+            })
+            .child(self.render_invisible_controls(ready, cx))
+            .child(self.render_filter_controls(ready, cx))
+            .child(menu_button);
+        let controls = div()
+            .debug_selector(|| "diff-footer-controls".into())
+            .h_flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(crate::spacing::edge(cx))
+            .child(display_options);
+        let view_toggle = (!compact).then(|| {
+            div()
+                .debug_selector(|| "footer-view-toggle".into())
+                .flex_shrink_0()
+                .child(self.render_view_toggle(cx))
+                .into_any_element()
+        });
+        if overview {
+            let position = self.overview_file_position(cx);
+            let mut navigation = change_navigation.child(self.render_overview_file_counter(
+                position,
+                compact,
+                counter_width,
+            ));
+            for (id, label, tooltip, direction) in [
+                (
+                    "overview-previous-file",
+                    "↑",
+                    "Previous file in Overview",
+                    -1,
+                ),
+                ("overview-next-file", "↓", "Next file in Overview", 1),
+            ] {
+                let enabled = position.is_some_and(|(index, total)| {
+                    index
+                        .checked_add_signed(direction)
+                        .is_some_and(|target| target < total)
+                });
+                navigation = navigation.child(
+                    Button::new(id)
+                        .debug_selector(move || id.into())
+                        .ghost()
+                        .with_size(px(control_height))
+                        .label(label)
+                        .tooltip(tooltip)
+                        .disabled(!enabled)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.navigate_overview_file_relative(direction, cx)
+                        })),
+                );
+            }
+            return (view_toggle, controls.child(navigation).into_any_element());
+        }
         let total = self.code().map_or(0, |code| {
             if view != ViewMode::Fluid
                 && let Ok(Some(state)) = &code.standard
@@ -247,77 +447,8 @@ impl Viewer {
                     .count()
             }
         });
-        div()
-            .debug_selector(|| "diff-footer-controls".into())
-            .h_flex()
-            .items_center()
-            .flex_shrink_0()
-            .gap(crate::spacing::edge(cx))
-            .when(compact, |controls| {
-                controls.child(
-                    Button::new("diff-controls-menu")
-                        .ghost()
-                        .compact()
-                        .debug_selector(|| "diff-controls-menu".into())
-                        .with_size(px(self.settings.ui.footer_control_height))
-                        .icon(IconName::Ellipsis)
-                        .tooltip("Diff display options")
-                        .dropdown_menu(move |menu, _, _| {
-                            context_menu::diff_commands(
-                                menu.action_context(focus.clone()),
-                                view,
-                                wrap,
-                                line_numbers,
-                                collapsed,
-                            )
-                        }),
-                )
-            })
-            .when(!compact, |controls| {
-                controls
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(crate::spacing::interactive(cx))
-                            .mr(crate::spacing::edge(cx))
-                            .child(self.render_word_wrap_toggle(wrap, cx))
-                            .when(
-                                view != ViewMode::Fluid
-                                    && self
-                                        .code()
-                                        .is_some_and(|code| matches!(code.standard, Ok(Some(_)))),
-                                |options| {
-                                    options.child(
-                                        Button::new("file-context")
-                                            .debug_selector(|| "file-context".into())
-                                            .ghost()
-                                            .with_size(px(self.settings.ui.footer_control_height))
-                                            .compact()
-                                            .icon(crate::appearance::active_icon(
-                                                IconName::FoldVertical,
-                                                collapsed,
-                                                cx,
-                                            ))
-                                            .command_tooltip(
-                                                if collapsed {
-                                                    "Show full file"
-                                                } else {
-                                                    "Fold unchanged lines"
-                                                },
-                                                jaywalk::commands::CommandId::ToggleUnchangedLines,
-                                            )
-                                            .toggled(collapsed)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.toggle_unchanged_lines(cx)
-                                            })),
-                                    )
-                                },
-                            ),
-                    )
-                    .child(self.render_view_toggle(cx))
-            })
-            .child(self.render_change_counter(total, compact, window, cx))
+        let change_navigation = change_navigation
+            .child(self.render_change_counter(total, compact, counter_width, cx))
             .child(
                 Button::new("previous-change")
                     .debug_selector(|| "previous-change".into())
@@ -357,7 +488,11 @@ impl Viewer {
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.navigate_change(1, cx))),
             )
-            .into_any_element()
+            .into_any_element();
+        (
+            view_toggle,
+            controls.child(change_navigation).into_any_element(),
+        )
     }
 }
 

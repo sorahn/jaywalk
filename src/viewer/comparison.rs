@@ -475,6 +475,12 @@ impl Viewer {
     }
 
     pub(super) fn render_view_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let overview = self.selected_file.is_none();
+        let current = if overview {
+            self.overview_view_mode()
+        } else {
+            self.view.effective()
+        };
         let mut group = crate::spacing::toggle_group(jaywalk::theme::Surface::Footer, cx);
         for (id, mode, icon, label) in [
             (
@@ -498,14 +504,11 @@ impl Viewer {
         ] {
             group = group.child(
                 Button::new(id)
+                    .debug_selector(move || id.into())
                     .ghost()
                     .with_size(px(self.settings.ui.footer_control_height))
                     .compact()
-                    .icon(crate::appearance::active_icon(
-                        icon,
-                        self.view.effective() == mode,
-                        cx,
-                    ))
+                    .icon(crate::appearance::active_icon(icon, current == mode, cx))
                     .command_tooltip(
                         label,
                         match mode {
@@ -514,7 +517,8 @@ impl Viewer {
                             ViewMode::Fluid => jaywalk::commands::CommandId::ViewFluid,
                         },
                     )
-                    .toggled(self.view.effective() == mode)
+                    .toggled(current == mode)
+                    .disabled(overview && mode == ViewMode::Fluid)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_view_mode(mode, cx))),
             );
         }

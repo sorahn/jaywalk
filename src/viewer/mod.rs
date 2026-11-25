@@ -199,6 +199,8 @@ pub(crate) struct Viewer {
     line_numbers: bool,
     collapse_unchanged: bool,
     diff_preferences: jaywalk::settings::DiffPreferences,
+    hidden_invisibles: Option<diff_preferences::InvisibleCharacters>,
+    bypassed_filters: Option<jaywalk::diff_options::ComparisonOptions>,
     ignored_whitespace_mode: jaywalk::diff_options::Whitespace,
     wrapping: Wrapping,
     horizontal_position: f32,
@@ -490,6 +492,10 @@ impl Viewer {
     }
 
     fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        if self.page == pages::Page::Comparison && self.selected_file.is_none() {
+            self.set_overview_view_mode(mode, cx);
+            return;
+        }
         if self.view.preferred() == mode {
             return;
         }

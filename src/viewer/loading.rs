@@ -77,6 +77,8 @@ impl Viewer {
                 diff_preferences.comparison.whitespace
             },
             diff_preferences,
+            hidden_invisibles: None,
+            bypassed_filters: None,
             collapse_unchanged: settings.diff.collapse_unchanged,
             config: settings::ConfigState::new(),
             live: live::LiveState::new(),
