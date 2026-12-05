@@ -137,7 +137,10 @@ fn recent_picker_keyboard_search_selection_and_escape(cx: &mut TestAppContext) {
     let (viewer, cx) = setup(&fixture, cx);
     cx.update(|_, app| {
         app.global_mut::<crate::recents::Recents>().repositories =
-            vec!["/repos/other".into(), "/repos/man-protos".into()];
+            ["/repos/other", "/repos/man-protos"]
+                .into_iter()
+                .map(|path| jaywalk::recent::Repository::Local(path.into()))
+                .collect();
     });
     cx.simulate_keystrokes("ctrl-r");
     draw(cx);
@@ -3534,9 +3537,9 @@ fn welcome_uses_two_columns_without_scrolling_and_stacks_on_small_windows(cx: &m
     cx.update(|window, app| {
         app.global_mut::<crate::recents::Recents>().repositories = (0..10)
             .map(|index| {
-                PathBuf::from(format!(
+                jaywalk::recent::Repository::Local(PathBuf::from(format!(
                     "/a/long/parent/path/with/many/components/repository-{index}"
-                ))
+                )))
             })
             .collect();
         viewer.update(app, |v, cx| {

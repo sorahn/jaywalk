@@ -1,15 +1,15 @@
 //! Shared recent-repository cache and one ordered background writer.
 use gpui::*;
-use jaywalk::recent::RecentStore;
-use std::path::{Path, PathBuf};
+use jaywalk::recent::{RecentStore, Repository};
+use std::path::Path;
 
 enum Change {
     Flush(async_channel::Sender<()>),
-    Record(PathBuf),
+    Record(Repository),
     Clear,
 }
 pub(crate) struct Recents {
-    pub(crate) repositories: Vec<PathBuf>,
+    pub(crate) repositories: Vec<Repository>,
     pub(crate) error: Option<String>,
     sender: async_channel::Sender<Change>,
 }
@@ -79,7 +79,7 @@ fn write_history(
 ) {
     while let Ok(change) = receiver.recv_blocking() {
         let result = match change {
-            Change::Record(path) => store.record(&path),
+            Change::Record(repository) => store.record(repository),
             Change::Clear => store.clear(),
             Change::Flush(ack) => {
                 let _ = ack.try_send(());
@@ -89,11 +89,11 @@ fn write_history(
         let _ = results.try_send(result.err());
     }
 }
-pub(crate) fn record(directory: &Path, cx: &mut App) {
+pub(crate) fn record(repository: Repository, cx: &mut App) {
     let state = cx.global_mut::<Recents>();
-    state.repositories.retain(|path| path != directory);
-    state.repositories.insert(0, directory.to_owned());
-    if let Err(error) = state.sender.try_send(Change::Record(directory.to_owned())) {
+    state.repositories.retain(|entry| entry != &repository);
+    state.repositories.insert(0, repository.clone());
+    if let Err(error) = state.sender.try_send(Change::Record(repository)) {
         state.error = Some(format!(
             "Could not queue recent repository history: {error}"
         ));
@@ -109,6 +109,12 @@ pub(crate) fn clear(cx: &mut App) {
         ));
     }
     cx.refresh_windows();
+}
+pub(crate) fn repository_label(repository: &Repository) -> String {
+    match repository {
+        Repository::Local(path) => display_path(path),
+        Repository::Ssh { ssh } => ssh.clone(),
+    }
 }
 pub(crate) fn display_path(path: &Path) -> String {
     if let Some(home) = std::env::var_os("HOME") {
@@ -127,7 +133,7 @@ pub(crate) fn display_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Change, write_history};
-    use jaywalk::recent::RecentStore;
+    use jaywalk::recent::{RecentStore, Repository};
     #[test]
     fn queued_updates_flush_in_order_without_any_window() {
         let root = std::env::temp_dir().join(format!("jw-recent-writer-{}", std::process::id()));
@@ -137,17 +143,19 @@ mod tests {
         let (sender, receiver) = async_channel::unbounded();
         let (results, errors) = async_channel::unbounded();
         let task = std::thread::spawn(move || write_history(store, receiver, results));
-        sender.try_send(Change::Record(root.join("first"))).unwrap();
+        sender
+            .try_send(Change::Record(Repository::Local(root.join("first"))))
+            .unwrap();
         sender.try_send(Change::Clear).unwrap();
         sender
-            .try_send(Change::Record(root.join("second")))
+            .try_send(Change::Record(Repository::Local(root.join("second"))))
             .unwrap();
         let (ack, done) = async_channel::bounded(1);
         sender.try_send(Change::Flush(ack)).unwrap();
         done.recv_blocking().unwrap();
         assert_eq!(
             RecentStore::load(path).unwrap().repositories(),
-            [root.join("second")]
+            [Repository::Local(root.join("second"))]
         );
         for _ in 0..3 {
             assert!(errors.recv_blocking().unwrap().is_none());

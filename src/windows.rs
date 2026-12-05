@@ -131,7 +131,15 @@ pub(crate) fn repository_candidates(current: Option<&std::path::Path>, cx: &App)
         .collect::<Vec<_>>();
     candidates.extend(open);
     if let Some(recents) = cx.try_global::<crate::recents::Recents>() {
-        candidates.extend(recents.repositories.iter().cloned());
+        candidates.extend(
+            recents
+                .repositories
+                .iter()
+                .filter_map(|repository| match repository {
+                    jaywalk::recent::Repository::Local(path) => Some(path.clone()),
+                    jaywalk::recent::Repository::Ssh { .. } => None,
+                }),
+        );
     }
     let mut seen = std::collections::HashSet::new();
     candidates.retain(|path| seen.insert(path.clone()));
@@ -302,11 +310,11 @@ pub(crate) fn open_with_disposition(
                 if !arguments.welcome {
                     viewer.update(cx, |viewer, cx| viewer.show_retained_comparison(window, cx));
                 }
-                viewer.read(cx).repository_directory()
+                viewer.read(cx).recent_repository()
             })
             .map_err(|error| format!("Could not focus the repository window: {error}"))?;
-        if let Some(root) = root {
-            crate::recents::record(&root, cx);
+        if let Some(repository) = root {
+            crate::recents::record(repository, cx);
         }
         let record = cx
             .global_mut::<Windows>()

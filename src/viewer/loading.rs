@@ -206,11 +206,14 @@ impl Viewer {
                             window
                                 .set_window_title(&crate::windows::window_title(&viewer.arguments));
                         }
-                        if !viewer.recent_recorded
-                            && viewer.arguments.diff.is_none()
-                            && viewer.arguments.ssh.is_none()
-                        {
-                            crate::recents::record(comparison.root(), cx);
+                        if !viewer.recent_recorded && viewer.arguments.diff.is_none() {
+                            let repository = match &viewer.arguments.ssh {
+                                Some(ssh) => jaywalk::recent::Repository::Ssh { ssh: ssh.clone() },
+                                None => {
+                                    jaywalk::recent::Repository::Local(comparison.root().to_owned())
+                                }
+                            };
+                            crate::recents::record(repository, cx);
                             viewer.recent_recorded = true;
                         }
                         if !comparison.supports_evolution() {

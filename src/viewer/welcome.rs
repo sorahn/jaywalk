@@ -2,6 +2,7 @@
 use super::*;
 use gpui::component::menu::ContextMenuExt as _;
 use gpui::prelude::FluentBuilder as _;
+use jaywalk::recent::Repository;
 
 #[derive(Default)]
 pub(super) struct WelcomeState {
@@ -35,6 +36,39 @@ impl Viewer {
             })
             .flatten()
     }
+    pub(crate) fn recent_repository(&self) -> Option<Repository> {
+        if let Some(ssh) = &self.arguments.ssh
+            && self.ssh_snapshot.is_some()
+            && self.repository.ready().is_some()
+        {
+            return Some(Repository::Ssh { ssh: ssh.clone() });
+        }
+        self.repository_directory().map(Repository::Local)
+    }
+
+    pub(super) fn open_recent_repository(
+        &mut self,
+        repository: Repository,
+        disposition: crate::windows::OpenDisposition,
+        cx: &mut Context<Self>,
+    ) {
+        match repository {
+            Repository::Local(directory) => self.open_repository_path(directory, disposition, cx),
+            Repository::Ssh { ssh } => {
+                let arguments = self.arguments.for_ssh(ssh);
+                let origin = Some(cx.entity().downgrade());
+                match disposition {
+                    crate::windows::OpenDisposition::Configured => {
+                        crate::open_arguments(arguments, origin, true, cx);
+                    }
+                    crate::windows::OpenDisposition::NewWindow => {
+                        crate::open_arguments_in_new_window(arguments, origin, true, cx);
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn open_repository_path(
         &mut self,
         directory: std::path::PathBuf,
@@ -248,23 +282,33 @@ impl Viewer {
                     .child("Your recently opened repositories will appear here."),
             );
         }
-        for (index, directory) in recent
+        for (index, repository) in recent
             .repositories
             .iter()
             .take(self.settings.welcome.recent_count)
             .enumerate()
         {
-            let path = directory.clone();
-            let full_path = crate::recents::display_path(directory);
-            let name = directory
+            let repository = repository.clone();
+            let full_path = crate::recents::repository_label(&repository);
+            let (path, host) = match &repository {
+                Repository::Local(path) => (path.as_path(), None),
+                Repository::Ssh { ssh } => {
+                    let (host, path) = ssh.split_once(':').expect("validated SSH recent");
+                    (std::path::Path::new(path), Some(host))
+                }
+            };
+            let name = path
                 .file_name()
-                .unwrap_or(directory.as_os_str())
+                .unwrap_or(path.as_os_str())
                 .to_string_lossy()
                 .into_owned();
-            let parent = directory
-                .parent()
-                .map(crate::recents::display_path)
-                .unwrap_or_default();
+            let parent = match host {
+                Some(host) => format!("{host}:{}", path.parent().unwrap_or(path).display()),
+                None => path
+                    .parent()
+                    .map(crate::recents::display_path)
+                    .unwrap_or_default(),
+            };
             recents = recents.child(
                 div()
                     .id(("welcome-recent", index))
@@ -318,7 +362,7 @@ impl Viewer {
                         } else {
                             crate::windows::OpenDisposition::Configured
                         };
-                        viewer.open_repository_path(path.clone(), disposition, cx)
+                        viewer.open_recent_repository(repository.clone(), disposition, cx)
                     })),
             );
         }

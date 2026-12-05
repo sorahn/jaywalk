@@ -1,12 +1,31 @@
-//! Ordered local repository history, independent of comparison/view history.
+//! Ordered repository history, independent of comparison/view history.
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Repository {
+    Local(PathBuf),
+    Ssh { ssh: String },
+}
+
+impl Repository {
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Local(path) if !path.is_absolute() => {
+                Err("Recent repository paths must be absolute".into())
+            }
+            Self::Local(_) => Ok(()),
+            Self::Ssh { ssh } => crate::ssh_repository::Address::parse(ssh).map(|_| ()),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct History {
     version: u32,
-    repositories: Vec<PathBuf>,
+    repositories: Vec<Repository>,
 }
 impl Default for History {
     fn default() -> Self {
@@ -38,11 +57,11 @@ impl RecentStore {
                         path.display()
                     )
                 })?;
-                if history.version != 1 {
+                if !matches!(history.version, 1 | 2) {
                     return Err("Unsupported recent-repository history version".into());
                 }
-                if history.repositories.iter().any(|path| !path.is_absolute()) {
-                    return Err("Recent repository paths must be absolute".into());
+                for repository in &history.repositories {
+                    repository.validate()?;
                 }
                 let mut seen = std::collections::HashSet::new();
                 history
@@ -73,18 +92,21 @@ impl RecentStore {
             read_error: Some(error),
         }
     }
-    pub fn repositories(&self) -> &[PathBuf] {
+    pub fn repositories(&self) -> &[Repository] {
         &self.history.repositories
     }
     pub fn error(&self) -> Option<&str> {
         self.read_error.as_deref()
     }
-    pub fn record(&mut self, directory: &Path) -> Result<(), String> {
-        if !directory.is_absolute() {
-            return Err("Recent repository paths must be absolute".into());
+    pub fn record(&mut self, repository: Repository) -> Result<(), String> {
+        repository.validate()?;
+        if matches!(repository, Repository::Ssh { .. }) {
+            self.history.version = 2;
         }
-        self.history.repositories.retain(|path| path != directory);
-        self.history.repositories.insert(0, directory.to_owned());
+        self.history
+            .repositories
+            .retain(|entry| entry != &repository);
+        self.history.repositories.insert(0, repository);
         self.save()
     }
     pub fn clear(&mut self) -> Result<(), String> {
@@ -122,7 +144,7 @@ impl RecentStore {
 
 #[cfg(test)]
 mod tests {
-    use super::RecentStore;
+    use super::{RecentStore, Repository};
     use std::path::PathBuf;
     struct Fixture(PathBuf);
     impl Fixture {
@@ -149,12 +171,12 @@ mod tests {
         let mut store = RecentStore::load(fixture.path()).unwrap();
         let a = fixture.0.join("first repo");
         let b = fixture.0.join("second 漢字");
-        store.record(&a).unwrap();
-        store.record(&b).unwrap();
-        store.record(&a).unwrap();
+        store.record(Repository::Local(a.clone())).unwrap();
+        store.record(Repository::Local(b.clone())).unwrap();
+        store.record(Repository::Local(a.clone())).unwrap();
         assert_eq!(
             RecentStore::load(fixture.path()).unwrap().repositories(),
-            [a, b]
+            [Repository::Local(a), Repository::Local(b)]
         );
         store.clear().unwrap();
         assert!(
@@ -165,12 +187,45 @@ mod tests {
         );
     }
     #[test]
+    fn ssh_history_preserves_old_local_entries_and_reopens_in_mru_order() {
+        let fixture = Fixture::new();
+        let local = fixture.0.join("local");
+        let path = fixture.path();
+        let local_value = toml::Value::String(local.to_string_lossy().into_owned());
+        std::fs::write(
+            &path,
+            format!("version = 1\nrepositories = [{local_value}]\n"),
+        )
+        .unwrap();
+
+        let mut store = RecentStore::load(path.clone()).unwrap();
+        let ssh = Repository::Ssh {
+            ssh: "devbox:~/src/remote repo".into(),
+        };
+        store.record(ssh.clone()).unwrap();
+        store.record(Repository::Local(local.clone())).unwrap();
+        store.record(ssh.clone()).unwrap();
+        let mut reopened = RecentStore::load(path.clone()).unwrap();
+        assert_eq!(reopened.repositories(), [ssh, Repository::Local(local)]);
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("version = 2")
+        );
+        reopened.clear().unwrap();
+        assert!(RecentStore::load(path).unwrap().repositories().is_empty());
+    }
+    #[test]
     fn unreadable_history_is_preserved_until_explicitly_cleared() {
         let fixture = Fixture::new();
         std::fs::write(fixture.path(), "not valid toml [").unwrap();
         let error = RecentStore::load(fixture.path()).err().unwrap();
         let mut store = RecentStore::preserve_failed(fixture.path(), error);
-        assert!(store.record(&fixture.0.join("repo")).is_err());
+        assert!(
+            store
+                .record(Repository::Local(fixture.0.join("repo")))
+                .is_err()
+        );
         assert_eq!(
             std::fs::read_to_string(fixture.path()).unwrap(),
             "not valid toml ["
@@ -187,11 +242,11 @@ mod tests {
     #[test]
     fn incompatible_state_and_relative_paths_are_rejected() {
         let fixture = Fixture::new();
-        std::fs::write(fixture.path(), "version = 2\nrepositories = []").unwrap();
+        std::fs::write(fixture.path(), "version = 3\nrepositories = []").unwrap();
         assert!(RecentStore::load(fixture.path()).is_err());
         std::fs::write(fixture.path(), "version = 1\nrepositories = ['relative']").unwrap();
         assert!(RecentStore::load(fixture.path()).is_err());
         let mut store = RecentStore::preserve_failed(fixture.path(), "bad data".into());
-        assert!(store.record(std::path::Path::new("relative")).is_err());
+        assert!(store.record(Repository::Local("relative".into())).is_err());
     }
 }
