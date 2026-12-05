@@ -32,6 +32,26 @@ See the [macOS installation guide](docs/installation.md) for PATH setup and upda
 Install Git for Git repositories. For Jujutsu repositories, install `jj` 0.47
 or later and Git for interdiffs. Local reviews work without a hosting account.
 
+### Linux with Nix
+
+With Nix flakes enabled on x86-64 or ARM64 Linux, run Jaywalk from source:
+
+```sh
+nix run github:sorahn/jaywalk -- /path/to/repo
+```
+
+To install both `jaywalk` and `jw` into your Nix profile:
+
+```sh
+nix profile add github:sorahn/jaywalk
+jw /path/to/repo
+```
+
+From a local checkout, run `nix build`. The app uses your desktop's Wayland or
+X11 session and requires a working Vulkan driver. Outside NixOS, you may need
+a [Vulkan wrapper for Nix applications](https://github.com/nix-community/nixGL)
+to use your host's GPU driver.
+
 ## Build from source
 
 Clone the repo and run the build commands from its root. You'll need Rust and Cargo
