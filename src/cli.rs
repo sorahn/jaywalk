@@ -125,8 +125,9 @@ impl Arguments {
         self.normalize_at(&directory)
     }
     fn normalize_at(&mut self, directory: &Path) -> Result<(), String> {
-        if let Some(address) = &self.ssh {
+        if let Some(address) = &mut self.ssh {
             jaywalk::ssh_repository::Address::parse(address)?;
+            *address = address.trim().to_owned();
             self.welcome = false;
             if let Some(config) = &mut self.config {
                 *config = std::fs::canonicalize(directory.join(&*config)).map_err(|error| {

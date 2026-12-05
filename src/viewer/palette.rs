@@ -10,6 +10,7 @@ use gpui::component::Disableable;
 use gpui::component::command::{Command, CommandItem, CommandState};
 use gpui::prelude::FluentBuilder;
 use jaywalk::quick_picker::{CommandUsage, Mode};
+use jaywalk::recent::Repository;
 use support::{mode_command, mode_description};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,7 +110,7 @@ enum Choice {
     CheckoutRepository(std::path::PathBuf),
     CheckoutBranch(jaywalk::local_review::checkout::branches::Branch),
     Repository {
-        directory: std::path::PathBuf,
+        repository: Repository,
         order: usize,
     },
 }
@@ -165,15 +166,15 @@ fn fuzzy_score(query: &str, label: &str) -> Option<usize> {
     }
     Some(score)
 }
-fn repository_choices(directories: &[std::path::PathBuf]) -> Vec<(String, Choice)> {
-    let mut choices: Vec<_> = directories
+fn repository_choices(repositories: &[Repository]) -> Vec<(String, Choice)> {
+    let mut choices: Vec<_> = repositories
         .iter()
         .enumerate()
-        .map(|(order, directory)| {
+        .map(|(order, repository)| {
             (
-                crate::recents::display_path(directory),
+                crate::recents::repository_label(repository),
                 Choice::Repository {
-                    directory: directory.clone(),
+                    repository: repository.clone(),
                     order,
                 },
             )
@@ -316,8 +317,16 @@ fn rank_choices(
                 | Choice::Symbol { .. } => {
                     fuzzy_score(query, &label).map(|score| (0, score, false))
                 }
-                Choice::Repository { directory, .. } => {
-                    recent_rank(query, directory).map(|(category, score)| (category, score, false))
+                Choice::Repository { repository, .. } => {
+                    let rank = match repository {
+                        Repository::Local(path) => recent_rank(query, path),
+                        Repository::Ssh { ssh } => {
+                            let (_, path) = ssh.split_once(':').expect("validated SSH recent");
+                            recent_rank(query, std::path::Path::new(path))
+                                .or_else(|| fuzzy_score(query, ssh).map(|score| (4, score)))
+                        }
+                    };
+                    rank.map(|(category, score)| (category, score, false))
                 }
             }?;
             Some((rank, label, choice))
@@ -585,9 +594,11 @@ impl Viewer {
         };
         self.close_palette(window, cx);
         match choice {
-            Choice::Repository { directory, .. } => {
-                self.open_repository_path(directory, crate::windows::OpenDisposition::NewWindow, cx)
-            }
+            Choice::Repository { repository, .. } => self.open_recent_repository(
+                repository,
+                crate::windows::OpenDisposition::NewWindow,
+                cx,
+            ),
             Choice::Command(jaywalk::commands::CommandId::OpenRepository) => {
                 crate::choose_repository_in_new_window(
                     self.arguments.clone(),
@@ -886,10 +897,9 @@ impl Viewer {
                             this.select_path(&path, window, cx);
                         }
                     }
-                    Choice::SshRepository(address) => crate::open_arguments(
-                        this.arguments.for_ssh(address),
-                        Some(cx.entity().downgrade()),
-                        true,
+                    Choice::SshRepository(ssh) => this.open_recent_repository(
+                        Repository::Ssh { ssh },
+                        crate::windows::OpenDisposition::Configured,
                         cx,
                     ),
                     Choice::Command(command) => {
@@ -924,8 +934,8 @@ impl Viewer {
                         unreachable!("checkout choices retain the picker until success")
                     }
                     Choice::RestoreCheckout(path) => this.restore_checkout(path, window, cx),
-                    Choice::Repository { directory, .. } => this.open_repository_path(
-                        directory,
+                    Choice::Repository { repository, .. } => this.open_recent_repository(
+                        repository,
                         crate::windows::OpenDisposition::Configured,
                         cx,
                     ),
@@ -967,7 +977,7 @@ impl Viewer {
                     let query = query.to_owned();
                     let viewer = cx.entity().downgrade();
                     let repository = match choice {
-                        Choice::Repository { directory, .. } => Some(directory.clone()),
+                        Choice::Repository { repository, .. } => Some(repository.clone()),
                         _ => None,
                     };
                     let label: SharedString = label.clone().into();
@@ -981,6 +991,7 @@ impl Viewer {
                             || matches!(choice, Choice::HistoryMore) && self.palette.history.loading
                             || matches!(choice, Choice::CheckoutBranch(_) | Choice::CheckoutRepository(_)) && self.local_actions.control.is_some();
                     let status = match choice {
+                        Choice::Repository { repository: Repository::Ssh { .. }, .. } => Some("SSH".into()),
                         Choice::CheckoutBranch(branch) => Some(if branch.current() { "Current branch".into() } else if branch.remote().is_some() { "Remote · creates or reuses a local branch".into() } else { "Local".into() }),
                         Choice::File { status, .. } => status.clone(),
                         Choice::History { revision, .. } => Some(format!("{} · {}", revision.author, revision.timestamp.get(..10).unwrap_or(""))),
@@ -1027,13 +1038,13 @@ impl Viewer {
                                 .id(("palette-item-content", index))
                                 .on_click(move |event: &ClickEvent, window, cx| {
                                     if event.modifiers().secondary(cx)
-                                        && let Some(directory) = &repository
+                                        && let Some(repository) = &repository
                                     {
                                         cx.stop_propagation();
                                         let _ = viewer.update(cx, |viewer, cx| {
                                             viewer.close_palette(window, cx);
-                                            viewer.open_repository_path(
-                                                directory.clone(),
+                                            viewer.open_recent_repository(
+                                                repository.clone(),
                                                 crate::windows::OpenDisposition::NewWindow,
                                                 cx,
                                             );
@@ -1241,6 +1252,7 @@ mod tests {
         Choice, PaletteKind, file_rank, fuzzy_score, rank_choices, rank_commands, recent_rank,
         repository_choices,
     };
+    use jaywalk::recent::Repository;
     #[test]
     fn empty_command_query_mixes_context_with_at_most_two_learned_favorites() {
         use jaywalk::{commands::CommandId as C, quick_picker::CommandUsage};
@@ -1270,17 +1282,15 @@ mod tests {
     }
     #[test]
     fn recent_picker_preserves_mru_order_and_offers_open_when_history_is_empty() {
-        let paths = vec![
-            std::path::PathBuf::from("/repositories/zebra"),
-            "/repositories/alpha".into(),
-        ];
+        let paths = ["/repositories/zebra", "/repositories/alpha"]
+            .map(|path| Repository::Local(path.into()));
         let choices = || repository_choices(&paths);
         let ordered = rank_choices(PaletteKind::Repositories, "", choices());
         assert!(
-            matches!(&ordered[0].1, Choice::Repository { directory, .. } if directory == &paths[0])
+            matches!(&ordered[0].1, Choice::Repository { repository, .. } if repository == &paths[0])
         );
         assert!(
-            matches!(&ordered[1].1, Choice::Repository { directory, .. } if directory == &paths[1])
+            matches!(&ordered[1].1, Choice::Repository { repository, .. } if repository == &paths[1])
         );
         assert!(matches!(
             ordered[2].1,
@@ -1288,7 +1298,7 @@ mod tests {
         ));
         let filtered = rank_choices(PaletteKind::Repositories, "ALPHA", choices());
         assert!(
-            matches!(&filtered[..], [(_, Choice::Repository { directory, .. }), (_, Choice::Command(jaywalk::commands::CommandId::OpenRepository))] if directory == &paths[1])
+            matches!(&filtered[..], [(_, Choice::Repository { repository, .. }), (_, Choice::Command(jaywalk::commands::CommandId::OpenRepository))] if repository == &paths[1])
         );
         let empty = rank_choices(PaletteKind::Repositories, "", repository_choices(&[]));
         assert_eq!(empty.len(), 1);
@@ -1299,18 +1309,19 @@ mod tests {
     }
     #[test]
     fn recent_picker_prefers_names_and_keeps_open_as_a_fallback() {
-        let paths = vec![
-            std::path::PathBuf::from("/projects/other"),
-            "/repos/p-r-o".into(),
-            "/repos/man-protos".into(),
-            "/repos/protos".into(),
-            "/repos/pro".into(),
-        ];
+        let paths = [
+            "/projects/other",
+            "/repos/p-r-o",
+            "/repos/man-protos",
+            "/repos/protos",
+            "/repos/pro",
+        ]
+        .map(|path| Repository::Local(path.into()));
         let ordered = rank_choices(PaletteKind::Repositories, "pro", repository_choices(&paths));
         let repositories: Vec<_> = ordered
             .iter()
             .filter_map(|(_, choice)| match choice {
-                Choice::Repository { directory, .. } => Some(directory),
+                Choice::Repository { repository, .. } => Some(repository),
                 _ => None,
             })
             .collect();
@@ -1334,6 +1345,21 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn recent_picker_matches_ssh_hosts_and_names_in_the_shared_list() {
+        let local = Repository::Local("/repos/local-app".into());
+        let remote = Repository::Ssh {
+            ssh: "devbox:~/repos/remote-app".into(),
+        };
+        let choices = || repository_choices(&[local.clone(), remote.clone()]);
+        for query in ["devbox", "remote-app", "devbox:~/repos/remote-app"] {
+            let rows = rank_choices(PaletteKind::Repositories, query, choices());
+            assert!(matches!(
+                &rows[0].1,
+                Choice::Repository { repository, .. } if repository == &remote
+            ));
+        }
+    }
     #[test]
     fn recent_picker_matches_full_paths_and_unicode_names() {
         assert!(

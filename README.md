@@ -131,8 +131,9 @@ jw --ssh 'devbox:~/src/project'
 Use an SSH hostname or config alias that already accepts key-based sign-in
 and whose host key is trusted on this machine. Jaywalk downloads a temporary
 read-only Git snapshot with history and working changes. Refresh captures a
-new snapshot. This preview supports plain Git and limits transfers to a 512 MiB
-history bundle and 64 MiB of working changes.
+new snapshot. Recents remembers the SSH address so you can reconnect later.
+This preview supports plain Git and limits transfers to a 512 MiB history bundle
+and 64 MiB of working changes.
 
 ## Get around
 
