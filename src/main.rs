@@ -68,6 +68,9 @@ fn run() -> std::result::Result<(), String> {
         arguments.difftool = Some(capture);
     }
     if arguments.inspect {
+        let (arguments, _snapshot) = arguments.capture_ssh(&jaywalk::accounts::Control::new(
+            std::time::Duration::from_secs(90),
+        ))?;
         let settings = SettingsSource::resolve(arguments.config.as_deref())?.read()?;
         let comparison = arguments.comparison_with_limit(
             jaywalk::text_content::TextLimit::from_mib(settings.diff.max_text_file_size_mb)?,

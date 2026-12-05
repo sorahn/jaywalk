@@ -186,7 +186,10 @@ impl Viewer {
     }
 
     pub(super) fn start_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.arguments.diff.is_some() || self.live.poll.is_some() || !self.settings.live.enabled
+        if self.arguments.ssh.is_some()
+            || self.arguments.diff.is_some()
+            || self.live.poll.is_some()
+            || !self.settings.live.enabled
         {
             return;
         }

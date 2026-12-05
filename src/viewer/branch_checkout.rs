@@ -83,6 +83,13 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.arguments.ssh.is_some() && !self.is_hosted_review() {
+            self.report_open_error(
+                "Checkout is unavailable in a read-only SSH snapshot.".into(),
+                cx,
+            );
+            return;
+        }
         let intent = if this_branch {
             match self.checkout_intent() {
                 Ok(intent) => Some(intent),

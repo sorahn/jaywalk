@@ -124,10 +124,7 @@ impl Viewer {
         let comparison = self.comparison()?;
         Some(FileTarget {
             source: comparison.identity(),
-            working_path: self
-                .arguments
-                .diff
-                .is_none()
+            working_path: (self.arguments.diff.is_none() && self.arguments.ssh.is_none())
                 .then_some(comparison)
                 .filter(|c| c.hosted().is_none())
                 .map(|comparison| comparison.root().join(&path)),
@@ -143,7 +140,9 @@ impl Viewer {
                 selected.source.root(),
                 selected.file.path().to_owned(),
                 false,
-                self.arguments.diff.is_none() && selected.source.hosted().is_none(),
+                self.arguments.diff.is_none()
+                    && self.arguments.ssh.is_none()
+                    && selected.source.hosted().is_none(),
             ));
         }
         self.file_target(self.browser.reading.clone()?, false)

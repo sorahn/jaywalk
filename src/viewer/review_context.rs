@@ -49,7 +49,7 @@ pub(super) struct ReviewContext {
 }
 impl Viewer {
     pub(super) fn home_arguments(&self) -> Arguments {
-        arguments_for_home(&self.arguments, self.home_source)
+        arguments_for_home(&self.snapshot_arguments(), self.home_source)
     }
 }
 
@@ -418,7 +418,8 @@ impl Viewer {
         {
             return;
         }
-        let arguments = arguments_for_home(&self.arguments, home);
+        let arguments = arguments_for_home(&self.snapshot_arguments(), home);
+        let snapshot = self.ssh_snapshot.clone();
         let max_text_mb = self.settings.diff.max_text_file_size_mb;
         self.checkpoint_navigation(cx);
         self.remember_reading(cx);
@@ -430,6 +431,7 @@ impl Viewer {
         self.requests.comparison_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
+                    let _snapshot = snapshot;
                     arguments.comparison_with_limit(jaywalk::text_content::TextLimit::from_mib(
                         max_text_mb,
                     )?)

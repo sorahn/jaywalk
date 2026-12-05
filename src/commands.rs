@@ -26,6 +26,7 @@ pub enum CommandId {
     CancelAccountSignIn,
 
     OpenRepository,
+    OpenSshRepository,
     OpenRecent,
     OpenInNewWindow,
     ComparePaths,
@@ -172,6 +173,7 @@ impl CommandId {
         matches!(
             self,
             Self::OpenRepository
+                | Self::OpenSshRepository
                 | Self::OpenPullRequest
                 | Self::BrowsePullRequests
                 | Self::RestoreReviewCheckout
@@ -241,6 +243,7 @@ impl CommandId {
         Self::CheckAccount,
         Self::CancelAccountSignIn,
         Self::OpenRepository,
+        Self::OpenSshRepository,
         Self::OpenRecent,
         Self::OpenInNewWindow,
         Self::ComparePaths,
@@ -420,6 +423,7 @@ impl CommandId {
             Self::CancelAccountSignIn => "Cancel account sign-in",
 
             Self::OpenRepository => "Open repository…",
+            Self::OpenSshRepository => "Open SSH repository…",
             Self::OpenRecent => "Open recent repository…",
             Self::OpenInNewWindow => "Open in new window",
             Self::ComparePaths => "Compare files or folders…",

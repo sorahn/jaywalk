@@ -250,6 +250,7 @@ layout/reset/remote-management command merely to fill the table.
 | `keybindings.import_hosting_setup` | `[]` | Developer: Import hosting setup… |
 | `keybindings.about` | `[]` | About Jaywalk |
 | `keybindings.open_repository` | `["secondary-o"]` | Open repository… |
+| `keybindings.open_ssh_repository` | `[]` | Open SSH repository… |
 | `keybindings.open_recent` | `["ctrl-r"]` | Open recent repository |
 | `keybindings.open_in_new_window` | `["secondary-enter"]` | Open selected recent repository in a new window (recent picker only) |
 | `keybindings.compare_paths` | `[]` | Compare files or folders |

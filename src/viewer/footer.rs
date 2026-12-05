@@ -73,6 +73,8 @@ impl Viewer {
                                 "{}  |  {}",
                                 if self.is_hosted_review() {
                                     "Read-only hosted review"
+                                } else if self.arguments.ssh.is_some() {
+                                    "Read-only SSH snapshot"
                                 } else if self.repository.ready().is_some_and(|s| {
                                     s.comparison.ready().is_some_and(|c| c.is_external())
                                 }) {

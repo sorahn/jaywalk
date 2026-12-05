@@ -54,6 +54,9 @@ pub(crate) fn init(arguments: &Arguments, settings: &Settings, cx: &mut App) -> 
             }
         }),
         CommandId::OpenRepository => crate::choose_repository(arguments.clone(), None, cx),
+        CommandId::OpenSshRepository => {
+            crate::show_application_page(arguments.clone(), action.command, cx);
+        }
         CommandId::OpenRecent => crate::show_recent_repository_picker(arguments.clone(), cx),
         CommandId::ComparePaths => crate::choose_comparison(arguments.clone(), None, cx),
         CommandId::ShowWelcome => {
@@ -166,6 +169,7 @@ fn configured_bindings(settings: &Settings, cx: &App) -> Vec<KeyBinding> {
             | CommandId::CancelAccountSignIn
             | CommandId::About
             | CommandId::OpenRepository
+            | CommandId::OpenSshRepository
             | CommandId::OpenRecent
             | CommandId::ComparePaths
             | CommandId::ShowWelcome
@@ -331,6 +335,9 @@ impl Viewer {
             }
             CommandId::OpenRepository => {
                 crate::choose_repository(self.arguments.clone(), Some(cx.entity().downgrade()), cx)
+            }
+            CommandId::OpenSshRepository => {
+                self.open_palette(palette::PaletteKind::SshRepository, window, cx);
             }
             CommandId::OpenInNewWindow => self.open_selected_recent_in_new_window(window, cx),
             CommandId::OpenRecent => {

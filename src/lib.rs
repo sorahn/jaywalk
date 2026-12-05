@@ -58,3 +58,5 @@ pub mod setup;
 pub mod theme;
 
 pub mod preferences;
+
+pub mod ssh_repository;
