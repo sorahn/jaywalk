@@ -3,6 +3,8 @@
 A native Git and Jujutsu diff viewer for macOS and Linux. Review a whole branch, an
 individual commit, or the evolution of a jj change without leaving the viewer.
 
+![Jaywalk showing jj history on the left, a Fluid diff with additions, removals, and modifications in the center, and the changed-files tree on the right](docs/images/fluid-diff.png)
+
 - Switch between inline, side-by-side, and Fluid diffs. Fluid keeps each file
   at its natural height and connects corresponding changes as you scroll.
 - Browse commit history, local and remote references, and changed or unchanged
