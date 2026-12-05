@@ -13,10 +13,54 @@ individual commit, or the evolution of a jj change without leaving the viewer.
 - Read a complete changeset as a collapsed overview, then open a file for a closer look.
 - Adjust panels, fonts, wrapping, and keyboard shortcuts through live TOML settings.
 
-Jaywalk is in early development. macOS builds use a local app bundle; Fedora and
-openSUSE Linux builds can be installed as a local RPM, including a desktop launcher
-and the `jw` command. There is no published installer or notarized macOS release yet.
-See the [development guide](docs/development.md) for building and installing.
+## Install
+
+The published macOS build requires **Apple Silicon and macOS 15 or later**.
+Use the [Jaywalk Homebrew tap](https://github.com/sorahn/homebrew-tap) to install
+the app and its `jw` command together.
+
+```sh
+brew install --cask sorahn/tap/jaywalk
+```
+
+You can also download the **macos-arm64 DMG** from the
+[latest GitHub release](https://github.com/sorahn/jaywalk/releases/latest).
+Drag **Jaywalk.app** into **Applications**, eject the disk image, and open
+Jaywalk. To add `jw`, choose **Install or check jw command…** in the Jaywalk menu.
+See the [macOS installation guide](docs/installation.md) for PATH setup and updates.
+
+Install Git for Git repositories. For Jujutsu repositories, install `jj` 0.47
+or later and Git for interdiffs. Local reviews work without a hosting account.
+
+## Build from source
+
+Clone the repo and run the build commands from its root. You'll need Rust and Cargo
+(the project tests with Rust 1.100.0) and [just](https://just.systems/) for the recipes.
+
+```sh
+git clone https://github.com/sorahn/jaywalk.git
+cd jaywalk
+```
+
+**macOS.** Install full Xcode with the Icon Composer build tools. Build and open a
+local app bundle with:
+
+```sh
+just bundle release
+open target/release/Jaywalk.app
+```
+
+To build and install the development launcher into `~/.local/bin`, run
+`just install-cli ~/.local/bin release` and put that directory on your PATH.
+
+**Fedora and openSUSE Tumbleweed.** Follow the
+[Linux prerequisites](docs/development.md#build-and-install-on-fedora-or-opensuse-linux),
+then run `just package-rpm` on the distribution where you'll install it. Install
+the RPM path printed by the build with `sudo dnf install ./path/to/jaywalk.rpm`
+on Fedora or `sudo zypper install ./path/to/jaywalk.rpm` on openSUSE.
+
+The [development guide](docs/development.md) covers direct script commands,
+custom Xcode paths, signing, and development checks.
 
 ## Open a comparison
 
