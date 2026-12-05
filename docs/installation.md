@@ -1,6 +1,21 @@
 # Installing Jaywalk on macOS
 
-The release pipeline is being prepared. No official notarized download or Homebrew tap is published yet. Unsigned rehearsal artifacts are for testing, not normal installation.
+Official macOS releases support Apple Silicon on macOS 15 or later. Install with
+Homebrew or download the notarized DMG from the
+[latest GitHub release](https://github.com/sorahn/jaywalk/releases/latest).
+See the [development guide](development.md#build-the-macos-bundle) for local builds.
+
+## Homebrew
+
+Install from the [Jaywalk tap](https://github.com/sorahn/homebrew-tap):
+
+```sh
+brew install --cask sorahn/tap/jaywalk
+```
+
+The cask installs Jaywalk.app and links `jw`. Open Jaywalk from Applications or
+run `jw .` in a repository. Use `brew upgrade --cask --greedy sorahn/tap/jaywalk` to
+upgrade through Homebrew.
 
 ## Drag-and-drop installation
 
