@@ -342,7 +342,12 @@ impl Viewer {
                     C::ViewInline => ViewMode::Inline,
                     _ => ViewMode::SideBySide,
                 };
-                (self.view.preferred() == selected).then(|| "Active".into())
+                let mode = if self.page == pages::Page::Comparison && self.selected_file.is_none() {
+                    self.overview_view_mode()
+                } else {
+                    self.view.preferred()
+                };
+                (mode == selected).then(|| "Active".into())
             }
             _ => None,
         }

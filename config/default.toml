@@ -152,7 +152,7 @@ ligatures = true
 
 [diff]
 # Viewer defaults and comparison presentation; original source bytes are preserved.
-# Line matching: "myers" or "patience".
+# Line matching: "myers", "patience", or "histogram".
 algorithm = "myers"
 # Comparison changes alignment only; original source bytes remain intact.
 # exact | ignore_trailing | ignore_changes | ignore_all

@@ -281,6 +281,17 @@ fn footer_stays_single_line_and_controls_fit_narrow_viewers(cx: &mut TestAppCont
             let footer = cx.debug_bounds("viewer-footer").unwrap();
             let controls = cx.debug_bounds("diff-footer-controls").unwrap();
             let counter = cx.debug_bounds("change-counter").unwrap();
+            let toggle = cx.debug_bounds("footer-view-toggle");
+            if width == 1500. {
+                assert!(toggle.is_some());
+            }
+            if let Some(toggle) = toggle {
+                assert!(
+                    (toggle.center().x - footer.center().x).abs() <= px(1.),
+                    "toggle {toggle:?}, footer {footer:?}"
+                );
+                assert!(controls.left() >= toggle.right());
+            }
             assert!(
                 counter.size.height <= footer.size.height,
                 "counter {counter:?}, footer {footer:?}"
@@ -782,7 +793,10 @@ fn standard_folding_disclosures_and_navigation_match_both_modes(cx: &mut TestApp
         })
     });
     draw(cx);
-    assert!(cx.debug_bounds("file-context").is_none());
+    let fold = cx.debug_bounds("file-context").unwrap();
+    cx.simulate_click(fold.center(), Default::default());
+    draw(cx);
+    assert!(cx.update(|_, app| viewer.read(app).collapse_unchanged));
     assert!(cx.debug_bounds("change-counter").is_some());
 }
 
@@ -1983,7 +1997,7 @@ fn carriage_returns_preserve_source_selection_in_all_diff_modes(cx: &mut TestApp
         ("same\n", "same\r\n"),
     ] {
         fixture.replace(before, after);
-        for algorithm in [Algorithm::Myers, Algorithm::Patience] {
+        for algorithm in [Algorithm::Myers, Algorithm::Patience, Algorithm::Histogram] {
             cx.update(|window, app| {
                 viewer.update(app, |v, cx| {
                     v.settings.diff.algorithm = algorithm;
@@ -6538,4 +6552,166 @@ fn ssh_picker_keeps_the_address_in_its_own_mode(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(cx.update(|_, app| viewer.read(app).palette_test_state(app).0.is_none()));
+}
+
+#[gpui_test::test]
+fn footer_right_click_options_stay_open_and_quick_toggles_restore_choices(cx: &mut TestAppContext) {
+    use jaywalk::{
+        commands::CommandId,
+        diff_options::{ComparisonOptions, Whitespace},
+        settings::DiffView,
+    };
+
+    let fixture = Fixture::new();
+    fixture.replace("before \r\n\n", "after\n");
+    std::fs::write(fixture.0.join("z-last.txt"), "new file\n").unwrap();
+    std::fs::write(fixture.0.join(".git/info/exclude"), "/settings.toml\n").unwrap();
+    let (viewer, cx) = setup(&fixture, cx);
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let position = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        cx.simulate_click(position, Default::default());
+        draw(cx);
+    };
+    let right_click = |cx: &mut VisualTestContext, id: &'static str| {
+        let position = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_mouse_down(position, MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(position, MouseButton::Right, Default::default());
+        draw(cx);
+    };
+
+    let options = [
+        "word-wrap",
+        "file-context",
+        "diff-invisible-characters",
+        "diff-whitespace-filters",
+        "diff-controls-menu",
+    ];
+    let file_positions = options.map(|id| cx.debug_bounds(id).unwrap().left());
+    let navigation = cx.debug_bounds("change-navigation").unwrap();
+    let status = cx.debug_bounds("comparison-status").unwrap();
+    let (content, notice) = cx.update(|_, app| {
+        viewer.update(app, |viewer, cx| {
+            let selected = viewer.selected_file.as_mut().unwrap();
+            let content = std::mem::replace(&mut selected.content, super::LoadState::Loading);
+            let notice = viewer
+                .live
+                .notice
+                .replace(super::live::LiveNotice::VisitedView);
+            cx.notify();
+            (content, notice)
+        })
+    });
+    draw(cx);
+    for (id, file_left) in options.into_iter().zip(file_positions) {
+        let loading_left = cx.debug_bounds(id).unwrap().left();
+        assert!(
+            (loading_left - file_left).abs() <= px(1.),
+            "{id} moved while loading"
+        );
+    }
+    assert_eq!(cx.debug_bounds("change-navigation").unwrap(), navigation);
+    assert_eq!(cx.debug_bounds("comparison-status").unwrap(), status);
+    assert!(cx.debug_bounds("change-counter").is_none());
+    cx.update(|_, app| {
+        viewer.update(app, |viewer, cx| {
+            viewer.selected_file.as_mut().unwrap().content = content;
+            viewer.live.notice = notice;
+            cx.notify();
+        });
+    });
+    draw(cx);
+    right_click(cx, "diff-invisible-characters");
+    click(cx, "diff-invisible-spaces");
+    click(cx, "diff-invisible-endings");
+    assert!(cx.debug_bounds("diff-invisible-spaces").is_some());
+    let outside = cx.debug_bounds("viewer-footer").unwrap().origin + point(px(2.), px(2.));
+    cx.simulate_click(outside, Default::default());
+    draw(cx);
+    assert!(cx.debug_bounds("diff-invisible-spaces").is_none());
+
+    click(cx, "diff-invisible-characters");
+    assert!(cx.update(|_, app| !viewer.read(app).visible_invisibles().any()));
+    click(cx, "diff-invisible-characters");
+    assert!(cx.update(|_, app| {
+        let marks = viewer.read(app).visible_invisibles();
+        marks.spaces_and_tabs && marks.line_endings
+    }));
+
+    cx.update(|window, app| {
+        viewer.update(app, |viewer, cx| {
+            viewer.execute_command(CommandId::Overview, window, cx);
+        })
+    });
+    draw(cx);
+    let folded = cx
+        .update(|_, app| viewer.read(app).overview_folded(app))
+        .unwrap();
+    click(cx, "file-context");
+    assert_eq!(
+        cx.update(|_, app| viewer.read(app).overview_folded(app)),
+        Some(!folded)
+    );
+
+    let controls = cx.debug_bounds("diff-footer-controls").unwrap();
+    let footer = cx.debug_bounds("viewer-footer").unwrap();
+    assert!(controls.center().x > footer.center().x);
+    assert!(cx.debug_bounds("footer-view-toggle").is_some());
+    assert!(cx.debug_bounds("overview-file-counter").is_some());
+    assert!(cx.debug_bounds("overview-next-file").is_some());
+    assert!(cx.debug_bounds("next-change").is_none());
+    let overview_position = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| {
+            let viewer = viewer.read(app);
+            assert!(viewer.selected_file.is_none());
+            viewer.overview_file_position(app)
+        })
+    };
+    assert_eq!(overview_position(cx), Some((0, 2)));
+    click(cx, "overview-next-file");
+    assert_eq!(overview_position(cx), Some((1, 2)));
+    click(cx, "overview-next-file");
+    assert_eq!(overview_position(cx), Some((1, 2)));
+    click(cx, "overview-previous-file");
+    assert_eq!(overview_position(cx), Some((0, 2)));
+
+    click(cx, "view-side-by-side");
+    assert_eq!(
+        cx.update(|_, app| viewer.read(app).overview_view_mode()),
+        DiffView::SideBySide
+    );
+    click(cx, "view-fluid");
+    assert_eq!(
+        cx.update(|_, app| viewer.read(app).overview_view_mode()),
+        DiffView::SideBySide
+    );
+    for (id, file_left) in options.into_iter().zip(file_positions) {
+        let overview_left = cx.debug_bounds(id).unwrap().left();
+        assert!((overview_left - file_left).abs() <= px(1.), "{id} moved");
+    }
+    assert!(cx.debug_bounds("diff-invisible-characters").is_some());
+    right_click(cx, "diff-whitespace-filters");
+    click(cx, "diff-whitespace-trailing");
+    click(cx, "diff-ignore-endings");
+    click(cx, "diff-ignore-blanks");
+    assert!(cx.debug_bounds("diff-whitespace-trailing").is_some());
+    cx.simulate_click(outside, Default::default());
+    draw(cx);
+    assert!(cx.debug_bounds("diff-whitespace-trailing").is_none());
+
+    let comparison = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| viewer.read(app).diff_preferences.comparison)
+    };
+    let selected = ComparisonOptions {
+        whitespace: Whitespace::IgnoreTrailing,
+        ignore_line_endings: true,
+        ignore_blank_lines: true,
+    };
+    assert_eq!(comparison(cx), selected);
+    click(cx, "diff-whitespace-filters");
+    assert_eq!(comparison(cx), ComparisonOptions::default());
+    click(cx, "diff-whitespace-filters");
+    assert_eq!(comparison(cx), selected);
 }

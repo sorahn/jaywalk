@@ -1,5 +1,6 @@
 use super::*;
 use gpui::component::tooltip::Tooltip;
+use gpui::prelude::FluentBuilder as _;
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -89,48 +90,55 @@ impl Render for Viewer {
 }
 
 impl Viewer {
+    pub(super) fn change_counter_width(&self, compact: bool, window: &Window, cx: &App) -> Pixels {
+        let font = Font {
+            family: gpui::component::Theme::global(cx).font_family.clone(),
+            features: self.change_counter_font_features(),
+            ..Default::default()
+        };
+        let font_size = px(self.settings.ui.footer_font_size);
+        // Reserve the same room in Overview and in every file. Fit ordinary
+        // three-digit counts even with fonts that lack tabular figures.
+        let width = ('0'..='9')
+            .map(|digit| {
+                let number = digit.to_string().repeat(3);
+                let label = if compact {
+                    format!("{number}/{number}")
+                } else {
+                    format!("Change {number} of {number}")
+                };
+                let run = TextRun {
+                    len: label.len(),
+                    font: font.clone(),
+                    ..Default::default()
+                };
+                window
+                    .text_system()
+                    .shape_line(label.into(), font_size, &[run], None)
+                    .width
+            })
+            .fold(px(0.), Pixels::max);
+        px(f32::from(width).ceil() + 2.)
+    }
+
+    fn change_counter_font_features(&self) -> FontFeatures {
+        let mut features = typography::features(self.settings.ui.ligatures)
+            .0
+            .as_ref()
+            .clone();
+        features.push(("tnum".into(), 1));
+        FontFeatures(std::sync::Arc::new(features))
+    }
+
     pub(super) fn render_change_counter(
         &self,
         total: usize,
         compact: bool,
-        window: &Window,
+        width: Pixels,
         cx: &App,
     ) -> AnyElement {
-        if !self.standard_context_collapsed() && total > 0 && self.code().is_some() {
-            let mut features = typography::features(self.settings.ui.ligatures)
-                .0
-                .as_ref()
-                .clone();
-            features.push(("tnum".into(), 1));
-            let features = FontFeatures(std::sync::Arc::new(features));
-            let font = Font {
-                family: gpui::component::Theme::global(cx).font_family.clone(),
-                features: features.clone(),
-                ..Default::default()
-            };
-            let font_size = px(self.settings.ui.footer_font_size);
-            let digits = total.to_string().len();
-            // Measure every repeated digit rather than assuming 8 is widest:
-            // custom UI fonts may lack tabular figures or use different widths.
-            let width = ('0'..='9')
-                .map(|digit| {
-                    let number = digit.to_string().repeat(digits);
-                    let label = if compact {
-                        format!("{number}/{total}")
-                    } else {
-                        format!("Change {number} of {total}")
-                    };
-                    let run = TextRun {
-                        len: label.len(),
-                        font: font.clone(),
-                        ..Default::default()
-                    };
-                    window
-                        .text_system()
-                        .shape_line(label.into(), font_size, &[run], None)
-                        .width
-                })
-                .fold(px(0.), Pixels::max);
+        let can_navigate = !self.standard_context_collapsed() && total > 0 && self.code().is_some();
+        let (label, tooltip) = if can_navigate {
             let active = if self.view.effective() == ViewMode::Fluid {
                 self.active_change
             } else {
@@ -139,37 +147,93 @@ impl Viewer {
                     .and_then(|state| state.read(cx).change_navigation_position().0)
             };
             let current = active.map_or(0, |index| index + 1).min(total);
-            let label = if compact {
+            let full = format!("Change {current} of {total}");
+            let label = if compact || total >= 1000 {
                 format!("{current}/{total}")
             } else {
-                format!("Change {current} of {total}")
+                full.clone()
             };
-            let tooltip = format!("Change {current} of {total}");
-            return div()
-                .id("change-counter")
-                .debug_selector(|| "change-counter".into())
-                .w(px(f32::from(width).ceil() + 2.))
-                .whitespace_nowrap()
-                .flex_shrink_0()
-                .font_features(features)
-                .child(label)
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                .into_any_element();
-        }
-        let label = if self.code().is_none() {
-            String::new()
-        } else if total == 0 {
-            self.unchanged_file_summary().to_owned()
+            (label, full)
         } else {
-            format!("{total} changes")
+            let label = if self.code().is_none() {
+                String::new()
+            } else if total == 0 {
+                self.unchanged_file_summary().to_owned()
+            } else {
+                format!("{total} changes")
+            };
+            (label.clone(), label)
         };
+        self.render_navigation_counter("change-counter", label, tooltip, width, can_navigate)
+    }
+
+    pub(super) fn render_overview_file_counter(
+        &self,
+        position: Option<(usize, usize)>,
+        compact: bool,
+        width: Pixels,
+    ) -> AnyElement {
+        let (label, tooltip) = if let Some((index, total)) = position {
+            let current = index + 1;
+            let full = format!("File {current} of {total}");
+            let label = if compact || total >= 1000 {
+                format!("{current}/{total}")
+            } else {
+                full.clone()
+            };
+            (label, full)
+        } else if !matches!(self.comparison_state(), LoadState::Loading)
+            && self
+                .comparison()
+                .is_some_and(|comparison| comparison.files().is_empty())
+        {
+            ("No files".to_owned(), String::new())
+        } else {
+            (String::new(), String::new())
+        };
+        self.render_navigation_counter(
+            "overview-file-counter",
+            label,
+            tooltip,
+            width,
+            position.is_some(),
+        )
+    }
+
+    fn render_navigation_counter(
+        &self,
+        id: &'static str,
+        label: String,
+        tooltip: String,
+        width: Pixels,
+        can_navigate: bool,
+    ) -> AnyElement {
         div()
-            .max_w(px(self.settings.ui.footer_font_size * 18.))
+            .id(id)
+            .when(can_navigate, |counter| {
+                counter.debug_selector(move || id.into())
+            })
+            .w(width)
+            .text_right()
+            .whitespace_nowrap()
+            .flex_shrink_0()
             .truncate()
+            .font_features(self.change_counter_font_features())
             .child(label)
+            .when(!tooltip.is_empty(), |counter| {
+                counter.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            })
             .into_any_element()
     }
-    pub(super) fn status_notice(&self, cx: &App) -> Option<AnyElement> {
+    pub(super) fn render_status_indicator(&self, cx: &App) -> AnyElement {
+        let slot = div()
+            .id("status-indicator")
+            .debug_selector(|| "comparison-status-indicator".into())
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .w(px(self.settings.ui.footer_font_size))
+            .flex_shrink_0();
         let theme = gpui::component::Theme::global(cx);
         let live_message = self.live.notice.as_ref().map(super::live::LiveNotice::text);
         let (message, color): (&str, _) = if let Some(message) = &self.config.error {
@@ -189,36 +253,25 @@ impl Viewer {
         {
             ("Updating overview…", theme.warning)
         } else {
-            let message = live_message.as_deref()?;
+            let Some(message) = live_message.as_deref() else {
+                return slot.into_any_element();
+            };
             if matches!(
                 self.live.notice,
                 Some(super::live::LiveNotice::UpdatingRecorded)
             ) && !self.loading_visible(LoadingKind::Live)
             {
-                return None;
+                return slot.into_any_element();
             }
             (message, theme.warning)
         };
         let tooltip = message.to_owned();
-        // Truncation ellipsizes each line; explicit diagnostic newlines still
-        // create multiple rows unless the visible label is projected first.
-        let summary = message
-            .split(['\n', '\r'])
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("")
-            .to_owned();
-        Some(
-            div()
-                .id("status-notice")
-                .flex_1()
-                .min_w_0()
-                .text_size(px(self.settings.ui.footer_font_size))
-                .text_color(color)
-                .truncate()
-                .child(summary)
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                .into_any_element(),
+        slot.child(
+            gpui::component::Icon::new(IconName::Info)
+                .size(px(self.settings.ui.footer_font_size))
+                .text_color(color),
         )
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .into_any_element()
     }
 }

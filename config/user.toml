@@ -349,9 +349,9 @@
 # font_family = "Menlo"
 
 [diff]
-# Viewer defaults and comparison presentation; original source bytes are
-# preserved. Line matching: "myers" or "patience".
-# Choices: myers, patience.
+# Choose how matching lines are found. Histogram can improve alignment in
+# repetitive code.
+# Choices: myers, patience, histogram.
 # algorithm = "myers"
 
 # exact, ignore_trailing (spaces/tabs at line ends), ignore_changes (also equate

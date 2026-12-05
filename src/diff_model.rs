@@ -1,3 +1,6 @@
+use similar::{DiffOp, DiffTag, TextDiff};
+use std::ops::Range;
+
 /// Line matching is a display policy; it never changes comparison endpoints.
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -5,18 +8,8 @@ pub enum Algorithm {
     #[default]
     Myers,
     Patience,
+    Histogram,
 }
-impl Algorithm {
-    pub fn similar(self) -> similar::Algorithm {
-        match self {
-            Self::Myers => similar::Algorithm::Myers,
-            Self::Patience => similar::Algorithm::Patience,
-        }
-    }
-}
-use similar::TextDiff;
-use std::ops::Range;
-
 #[derive(Clone, Debug)]
 pub struct Correspondence {
     pub before: Range<usize>,
@@ -64,9 +57,8 @@ impl FileDiff {
         let before_offsets = line_offsets(&old);
         let after_offsets = line_offsets(&new);
         let blocks = if options == Default::default() {
-            line_diff(&old, &new, algorithm)
-                .ops()
-                .iter()
+            line_ops(&old, &new, algorithm)
+                .into_iter()
                 .map(|op| Correspondence {
                     before: op.old_range(),
                     after: op.new_range(),
@@ -161,20 +153,57 @@ impl FileDiff {
     }
 }
 
-fn line_diff<'old, 'new, 'bufs>(
-    old: &'bufs [&'old str],
-    new: &'bufs [&'new str],
-    algorithm: Algorithm,
-) -> TextDiff<'old, 'new, 'bufs, str> {
+pub(crate) fn line_ops(old: &[&str], new: &[&str], algorithm: Algorithm) -> Vec<DiffOp> {
+    let algorithm = match algorithm {
+        Algorithm::Myers => similar::Algorithm::Myers,
+        Algorithm::Patience => similar::Algorithm::Patience,
+        Algorithm::Histogram => return histogram_ops(old, new),
+    };
     TextDiff::configure()
-        .algorithm(algorithm.similar())
-        .newline_terminated(true)
+        .algorithm(algorithm)
         .diff_slices(old, new)
+        .ops()
+        .to_vec()
+}
+
+fn histogram_ops(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
+    let mut input = imara_diff::InternedInput::default();
+    input.update_before(old.iter().copied());
+    input.update_after(new.iter().copied());
+    let diff = imara_diff::Diff::compute(imara_diff::Algorithm::Histogram, &input);
+    let mut ops = Vec::new();
+    let (mut old_index, mut new_index) = (0, 0);
+    for hunk in diff.hunks() {
+        let old_start = hunk.before.start as usize;
+        let new_start = hunk.after.start as usize;
+        if old_start > old_index {
+            ops.push(DiffOp::Equal {
+                old_index,
+                new_index,
+                len: old_start - old_index,
+            });
+        }
+        // An empty side represents a pure insertion or deletion.
+        ops.push(DiffOp::Replace {
+            old_index: old_start,
+            new_index: new_start,
+            old_len: hunk.before.len(),
+            new_len: hunk.after.len(),
+        });
+        old_index = hunk.before.end as usize;
+        new_index = hunk.after.end as usize;
+    }
+    if old_index < old.len() {
+        ops.push(DiffOp::Equal {
+            old_index,
+            new_index,
+            len: old.len() - old_index,
+        });
+    }
+    ops
 }
 
 /// Full-context patch with LF record boundaries and exact original source bytes.
-/// `similar`'s default tokenizer/formatter also treats bare CR as a newline;
-/// feeding it LF slices alone does not fix the missing-final-newline marker.
 pub fn full_patch(
     before: &str,
     after: &str,
@@ -184,27 +213,21 @@ pub fn full_patch(
 ) -> String {
     let old = source_lines(before);
     let new = source_lines(after);
-    let diff = line_diff(&old, &new, algorithm);
-    let mut patch = String::new();
-    for hunk in diff
-        .unified_diff()
-        .context_radius(old.len().max(new.len()))
-        .iter_hunks()
-    {
-        if patch.is_empty() {
-            patch.push_str(&format!("--- {old_path}\n+++ {new_path}\n"));
-        }
-        patch.push_str(&format!("{}\n", hunk.header()));
-        for change in hunk.iter_changes() {
-            patch.push(match change.tag() {
-                similar::ChangeTag::Equal => ' ',
-                similar::ChangeTag::Delete => '-',
-                similar::ChangeTag::Insert => '+',
-            });
-            patch.push_str(change.value());
-            if !change.value().ends_with('\n') {
-                patch.push_str("\n\\ No newline at end of file\n");
-            }
+    let ops = line_ops(&old, &new, algorithm);
+    if ops.iter().all(|op| op.tag() == DiffTag::Equal) {
+        return String::new();
+    }
+    let header = similar::udiff::UnifiedHunkHeader::new(&ops);
+    let mut patch = format!("--- {old_path}\n+++ {new_path}\n{header}\n");
+    for change in ops.iter().flat_map(|op| op.iter_changes(&old, &new)) {
+        patch.push(match change.tag() {
+            similar::ChangeTag::Equal => ' ',
+            similar::ChangeTag::Delete => '-',
+            similar::ChangeTag::Insert => '+',
+        });
+        patch.push_str(change.value());
+        if !change.value().ends_with('\n') {
+            patch.push_str("\n\\ No newline at end of file\n");
         }
     }
     patch

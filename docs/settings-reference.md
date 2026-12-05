@@ -895,9 +895,9 @@ Range: 1 to 16.
 
 Default: `"myers"`
 
-Viewer defaults and comparison presentation; original source bytes are preserved. Line matching: "myers" or "patience".
+Choose how matching lines are found. Histogram can improve alignment in repetitive code.
 
-Choices: myers, patience.
+Choices: myers, patience, histogram.
 
 ### `diff.ignore_blank_lines`
 

@@ -102,12 +102,9 @@ impl ComparisonOptions {
             .collect();
         let left_keys: Vec<_> = left.iter().map(|(_, s)| s.as_ref()).collect();
         let right_keys: Vec<_> = right.iter().map(|(_, s)| s.as_ref()).collect();
-        let diff = similar::TextDiff::configure()
-            .algorithm(algorithm.similar())
-            .diff_slices(&left_keys, &right_keys);
         let mut rows = Vec::new();
         let (mut a, mut b) = (0, 0);
-        for op in diff.ops() {
+        for op in crate::diff_model::line_ops(&left_keys, &right_keys, algorithm) {
             let l = op.old_range();
             let r = op.new_range();
             for n in 0..l.len().max(r.len()) {

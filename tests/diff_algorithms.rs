@@ -32,7 +32,7 @@ fn each_algorithm_preserves_full_content_and_agrees_across_fluid_and_standard_di
             "fn 漢字() {\n    if ready {\n        new();\n    }\n}",
         ),
     ];
-    for algorithm in [Algorithm::Myers, Algorithm::Patience] {
+    for algorithm in [Algorithm::Myers, Algorithm::Patience, Algorithm::Histogram] {
         for (before, after) in cases {
             let model = FileDiff::with_algorithm(before, after, algorithm);
             let mut old_end = 0;
@@ -74,6 +74,7 @@ fn algorithm_settings_keep_myers_default_and_reject_unsupported_backends() {
     for (name, algorithm) in [
         ("myers", Algorithm::Myers),
         ("patience", Algorithm::Patience),
+        ("histogram", Algorithm::Histogram),
     ] {
         assert_eq!(
             Settings::parse(&format!("[diff]\nalgorithm='{name}'"))
@@ -83,14 +84,14 @@ fn algorithm_settings_keep_myers_default_and_reject_unsupported_backends() {
             algorithm
         );
     }
-    for name in ["histogram", "minimal", "lcs", "typo"] {
+    for name in ["minimal", "lcs", "typo"] {
         assert!(Settings::parse(&format!("[diff]\nalgorithm='{name}'")).is_err());
     }
 }
 
 #[test]
 fn carriage_return_word_spans_slice_the_original_utf8_text_and_use_editor_rows() {
-    for algorithm in [Algorithm::Myers, Algorithm::Patience] {
+    for algorithm in [Algorithm::Myers, Algorithm::Patience, Algorithm::Histogram] {
         for ending in ["\r", "\r\n", "\n"] {
             let before = format!("漢字{ending}let café = oldValue;{ending}尾部");
             let after = format!("漢字{ending}let café = newValue;{ending}尾部");
