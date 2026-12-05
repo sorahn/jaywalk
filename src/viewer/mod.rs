@@ -164,6 +164,7 @@ pub(crate) fn init(arguments: &Arguments, settings: &Settings, cx: &mut App) -> 
 
 pub(crate) struct Viewer {
     arguments: Arguments,
+    ssh_snapshot: Option<std::sync::Arc<jaywalk::ssh_repository::Snapshot>>,
     home_source: review_context::HomeSource,
     review_picker: review_context::ReviewPicker,
     pr_status: pr_status::StatusState,

@@ -6508,3 +6508,31 @@ fn imported_code_theme_selection_previews_discards_and_saves(cx: &mut TestAppCon
     );
     assert!(!settings.updates.automatic_checks);
 }
+
+#[gpui_test::test]
+fn ssh_picker_keeps_the_address_in_its_own_mode(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let (viewer, cx) = setup(&fixture, cx);
+    cx.update(|window, app| {
+        viewer.update(app, |viewer, cx| {
+            viewer.execute_command(jaywalk::commands::CommandId::OpenSshRepository, window, cx);
+            viewer.palette_test_set_query("devbox:~/some repo", window, cx);
+        });
+    });
+    draw(cx);
+    cx.update(|_, app| {
+        let viewer = viewer.read(app);
+        assert_eq!(
+            viewer.palette_test_state(app),
+            (
+                Some(palette::PaletteKind::SshRepository),
+                "devbox:~/some repo".into(),
+                Some(0),
+            )
+        );
+        assert_eq!(viewer.palette_test_count(app), 1);
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.update(|_, app| viewer.read(app).palette_test_state(app).0.is_none()));
+}

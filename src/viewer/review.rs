@@ -5,6 +5,7 @@ use jaywalk::review_requests::{ComparisonRequest, FileRequest, RequestClock};
 pub(super) struct ReviewRequests {
     clock: RequestClock,
     pub(super) hosted: Option<jaywalk::accounts::Control>,
+    pub(super) ssh: Option<jaywalk::accounts::Control>,
     pub(super) comparison_task: Option<Task<()>>,
     pub(super) file_task: Option<Task<()>>,
     observer: Option<Subscription>,
@@ -18,6 +19,9 @@ impl ReviewRequests {
     }
     pub(super) fn invalidate_comparison(&mut self) {
         if let Some(control) = self.hosted.take() {
+            control.cancel();
+        }
+        if let Some(control) = self.ssh.take() {
             control.cancel();
         }
         self.clock.invalidate_comparison();
@@ -58,7 +62,7 @@ impl Viewer {
 
 impl Drop for ReviewRequests {
     fn drop(&mut self) {
-        if let Some(control) = &self.hosted {
+        for control in [&self.hosted, &self.ssh].into_iter().flatten() {
             control.cancel();
         }
     }

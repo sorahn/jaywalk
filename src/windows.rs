@@ -55,6 +55,11 @@ fn release_waiters(waiting: &mut Vec<Sender<Response>>) {
 #[derive(Clone, PartialEq, Eq)]
 enum Subject {
     Welcome,
+    Ssh {
+        address: String,
+        base: Option<String>,
+        tip: String,
+    },
     Repository {
         directory: PathBuf,
         base: Option<String>,
@@ -72,6 +77,12 @@ impl Key {
         Self {
             subject: if arguments.welcome {
                 Subject::Welcome
+            } else if let Some(address) = &arguments.ssh {
+                Subject::Ssh {
+                    address: address.clone(),
+                    base: arguments.base.clone(),
+                    tip: arguments.tip.clone(),
+                }
             } else {
                 match &arguments.diff {
                     Some(paths) => Subject::Diff(paths.clone()),
@@ -740,9 +751,12 @@ mod tests {
     }
 }
 
-fn window_title(arguments: &Arguments) -> String {
+pub(crate) fn window_title(arguments: &Arguments) -> String {
     if arguments.welcome {
         return "Welcome — Jaywalk".into();
+    }
+    if let Some(address) = &arguments.ssh {
+        return format!("{address} · SSH — Jaywalk");
     }
     if let Some(capture) = &arguments.difftool {
         return format!("{} · Git difftool — Jaywalk", capture.repository.display());

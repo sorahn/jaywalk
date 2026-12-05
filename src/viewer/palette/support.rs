@@ -80,6 +80,7 @@ impl Viewer {
         if self.page != pages::Page::Comparison {
             return vec![
                 C::OpenRepository,
+                C::OpenSshRepository,
                 C::OpenRecent,
                 C::OpenPullRequest,
                 C::ComparePaths,
@@ -154,6 +155,7 @@ impl Viewer {
                 self.symbol_picker_description()
             }
             PaletteKind::History => self.history_picker_description(),
+            PaletteKind::SshRepository => "Read-only Git snapshot · Enter opens · Escape closes".into(),
             PaletteKind::Reviews => self.palette.review_error.clone().unwrap_or_else(|| {
                 if self.palette.review_loading {
                     "Loading branches… · Escape closes".into()
@@ -191,6 +193,7 @@ impl Viewer {
                 "Open a file first to go to a source line. Type ? for available modes."
             }
             PaletteKind::Line => "Enter a line number within this file, starting at 1.",
+            PaletteKind::SshRepository => "Enter a host and path, such as devbox:~/src/project.",
             PaletteKind::History => {
                 "No matching history. Try a SHA, message, author:name, after:YYYY-MM-DD or before:YYYY-MM-DD."
             }

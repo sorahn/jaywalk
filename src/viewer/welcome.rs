@@ -26,7 +26,7 @@ impl Viewer {
         cx.notify();
     }
     pub(crate) fn repository_directory(&self) -> Option<std::path::PathBuf> {
-        (self.arguments.diff.is_none())
+        (self.arguments.diff.is_none() && self.arguments.ssh.is_none())
             .then(|| {
                 self.repository
                     .ready()
@@ -111,6 +111,11 @@ impl Viewer {
                 "welcome-open",
                 CommandId::OpenRepository,
                 "Browse a local repository’s history and working changes.",
+            ),
+            (
+                "welcome-ssh",
+                CommandId::OpenSshRepository,
+                "Review a Git repository on an SSH host.",
             ),
             (
                 "welcome-compare",

@@ -8,6 +8,10 @@ pub(crate) struct Arguments {
     /// Repository directory. Omit it to open the welcome page; use . for this directory.
     #[arg(value_name = "DIRECTORY")]
     pub(crate) directory: Option<PathBuf>,
+    /// Open a read-only Git repository using an SSH config host and path.
+    #[arg(long, value_name = "HOST:PATH", conflicts_with_all = ["directory", "diff"])]
+    #[serde(default)]
+    pub(crate) ssh: Option<String>,
     // Internal launch intent survives normalization and single-instance forwarding.
     #[arg(skip)]
     #[serde(default)]
@@ -61,13 +65,33 @@ impl Arguments {
     /// A captured Git producer has a repository identity even though its diff
     /// bytes live in temporary directories. Anonymous external inputs do not.
     pub(crate) fn interface_repository(&self) -> Option<&Path> {
-        if self.welcome {
+        if self.welcome || self.ssh.is_some() {
             return None;
         }
         if let Some(capture) = &self.difftool {
             return Some(&capture.repository);
         }
         self.diff.is_none().then(|| self.directory())
+    }
+    pub(crate) fn capture_ssh(
+        mut self,
+        control: &jaywalk::accounts::Control,
+    ) -> Result<
+        (
+            Self,
+            Option<std::sync::Arc<jaywalk::ssh_repository::Snapshot>>,
+        ),
+        String,
+    > {
+        let Some(address) = &self.ssh else {
+            return Ok((self, None));
+        };
+        let address = jaywalk::ssh_repository::Address::parse(address)?;
+        let snapshot = std::sync::Arc::new(jaywalk::ssh_repository::Snapshot::capture(
+            &address, control,
+        )?);
+        self.directory = Some(snapshot.root());
+        Ok((self, Some(snapshot)))
     }
     pub(crate) fn comparison_with_limit(
         &self,
@@ -101,6 +125,16 @@ impl Arguments {
         self.normalize_at(&directory)
     }
     fn normalize_at(&mut self, directory: &Path) -> Result<(), String> {
+        if let Some(address) = &self.ssh {
+            jaywalk::ssh_repository::Address::parse(address)?;
+            self.welcome = false;
+            if let Some(config) = &mut self.config {
+                *config = std::fs::canonicalize(directory.join(&*config)).map_err(|error| {
+                    format!("Could not open settings {}: {error}", config.display())
+                })?;
+            }
+            return Ok(());
+        }
         if self.directory.is_none()
             && self.diff.is_none()
             && self.base.is_none()
@@ -157,12 +191,19 @@ impl Arguments {
         let mut arguments = self.clone();
         arguments.directory = Some(directory);
         arguments.welcome = false;
+        arguments.ssh = None;
         arguments.diff = None;
         arguments.difftool = None;
         arguments.base = None;
         arguments.tip = "@".into();
         arguments.file = None;
         arguments.wait = false;
+        arguments
+    }
+    pub(crate) fn for_ssh(&self, address: String) -> Self {
+        let mut arguments = self.for_repository(self.directory().to_owned());
+        arguments.directory = None;
+        arguments.ssh = Some(address);
         arguments
     }
     pub(crate) fn for_welcome(&self) -> Self {

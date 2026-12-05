@@ -17,6 +17,7 @@ pub(super) enum PaletteKind {
     Files,
     Commands,
     Repositories,
+    SshRepository,
     LocalRepositories,
     CheckoutRecovery,
     CheckoutBranches,
@@ -43,7 +44,8 @@ impl PaletteKind {
             Self::History => Mode::History,
             Self::FileSymbols => Mode::FileSymbols,
             Self::ProjectSymbols => Mode::ProjectSymbols,
-            Self::References
+            Self::SshRepository
+            | Self::References
             | Self::Remotes
             | Self::Reviews
             | Self::Accounts
@@ -89,6 +91,7 @@ enum Choice {
         source: Rc<jaywalk::repository::ComparisonIdentity>,
     },
     Command(jaywalk::commands::CommandId),
+    SshRepository(String),
     Mode(Mode),
     Line {
         path: String,
@@ -291,7 +294,9 @@ fn rank_choices(
                 {
                     Some((5, 0, false))
                 }
-                Choice::Line { .. } | Choice::History { .. } => Some((0, 0, false)),
+                Choice::Line { .. } | Choice::History { .. } | Choice::SshRepository(_) => {
+                    Some((0, 0, false))
+                }
                 Choice::HistoryMore => Some((1, 0, false)),
                 Choice::CheckoutBranch(branch) => fuzzy_score(query, &label)
                     .map(|score| (usize::from(branch.remote().is_some()), score, false)),
@@ -705,6 +710,16 @@ impl Viewer {
             PaletteKind::Repositories => {
                 repository_choices(&cx.global::<crate::recents::Recents>().repositories)
             }
+            PaletteKind::SshRepository => {
+                if jaywalk::ssh_repository::Address::parse(query).is_ok() {
+                    vec![(
+                        format!("Open {}", query.trim()),
+                        Choice::SshRepository(query.trim().into()),
+                    )]
+                } else {
+                    Vec::new()
+                }
+            }
             PaletteKind::History => self.history_choices(),
             PaletteKind::References | PaletteKind::Remotes => self.reference_choices(kind),
             PaletteKind::Reviews => {
@@ -729,8 +744,15 @@ impl Viewer {
                         command,
                         jaywalk::commands::CommandId::OpenInNewWindow
                             | jaywalk::commands::CommandId::ReviewSelectedReference
-                    ) && (!self.hosted_changed_only()
-                        || **command != jaywalk::commands::CommandId::TreeAll)
+                    ) && (self.arguments.ssh.is_none()
+                        || self.is_hosted_review()
+                        || !matches!(
+                            command,
+                            jaywalk::commands::CommandId::CheckoutBranch
+                                | jaywalk::commands::CommandId::CheckoutThisBranch
+                        ))
+                        && (!self.hosted_changed_only()
+                            || **command != jaywalk::commands::CommandId::TreeAll)
                         && (self.is_hosted_review()
                             || !matches!(
                                 command,
@@ -864,6 +886,12 @@ impl Viewer {
                             this.select_path(&path, window, cx);
                         }
                     }
+                    Choice::SshRepository(address) => crate::open_arguments(
+                        this.arguments.for_ssh(address),
+                        Some(cx.entity().downgrade()),
+                        true,
+                        cx,
+                    ),
                     Choice::Command(command) => {
                         if command != jaywalk::commands::CommandId::ClearCommandUsage
                             && this.settings.picker.adaptive_command_order
@@ -930,6 +958,7 @@ impl Viewer {
                     }
                     PaletteKind::Commands => "Run a command…",
                     PaletteKind::Repositories => "Search recent repositories…",
+                    PaletteKind::SshRepository => "SSH repository, e.g. devbox:~/src/project",
                     PaletteKind::Reviews => "Choose review branch or comparison base…",
                     PaletteKind::References => "Search branches and bookmarks…",
                     PaletteKind::Remotes => "Search remote history sources…",

@@ -84,6 +84,7 @@ impl Viewer {
             palette,
             layout,
             arguments,
+            ssh_snapshot: None,
             home_source,
             review_picker: review_context::ReviewPicker::default(),
             local_actions: Default::default(),
@@ -154,7 +155,8 @@ impl Viewer {
         self.invalidate_comparison_request();
         let generation = self.requests.comparison();
         self.remember_reading(cx);
-        self.repository = LoadState::Loading;
+        let previous = std::mem::replace(&mut self.repository, LoadState::Loading);
+        let previous = self.arguments.ssh.is_some().then_some(previous);
         self.begin_loading(LoadingKind::Comparison, window, cx);
         self.rebuild_browser(cx);
         let arguments = self.home_arguments();
@@ -169,9 +171,14 @@ impl Viewer {
                     .min(self.settings.history.initial_batch_size),
             )
             .expect("history limits are positive");
+        let control = jaywalk::accounts::Control::new(std::time::Duration::from_secs(90));
+        if arguments.ssh.is_some() {
+            self.requests.ssh = Some(control.clone());
+        }
         self.requests.comparison_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
+                    let (arguments, snapshot) = arguments.capture_ssh(&control)?;
                     let comparison = arguments.comparison_with_limit(
                         jaywalk::text_content::TextLimit::from_mib(max_text_mb)?,
                     )?;
@@ -180,7 +187,7 @@ impl Viewer {
                     } else {
                         comparison.history(&first_batch)
                     };
-                    Ok::<_, String>((comparison, history))
+                    Ok::<_, String>((comparison, history, snapshot))
                 })
                 .await;
             let _ = this.update_in(cx, |viewer, window, cx| {
@@ -188,9 +195,21 @@ impl Viewer {
                     return;
                 }
                 viewer.finish_loading(LoadingKind::Comparison);
+                viewer.requests.ssh = None;
                 viewer.repository = match result {
-                    Ok((comparison, history)) => {
-                        if !viewer.recent_recorded && viewer.arguments.diff.is_none() {
+                    Ok((comparison, history, snapshot)) => {
+                        if let Some(snapshot) = snapshot {
+                            viewer.ssh_snapshot = Some(snapshot);
+                            viewer.navigation = navigation::NavigationState::new(
+                                viewer.settings.navigation.history_limit,
+                            );
+                            window
+                                .set_window_title(&crate::windows::window_title(&viewer.arguments));
+                        }
+                        if !viewer.recent_recorded
+                            && viewer.arguments.diff.is_none()
+                            && viewer.arguments.ssh.is_none()
+                        {
                             crate::recents::record(comparison.root(), cx);
                             viewer.recent_recorded = true;
                         }
@@ -227,6 +246,15 @@ impl Viewer {
                         })
                     }
                     Err(error) => {
+                        if let Some(previous) = previous.filter(|state| state.ready().is_some()) {
+                            viewer.live.notice = Some(super::live::LiveNotice::Diagnostic(
+                                format!("SSH snapshot unchanged: {error}"),
+                            ));
+                            viewer.repository = previous;
+                            viewer.rebuild_browser(cx);
+                            cx.notify();
+                            return;
+                        }
                         viewer.welcome = Some(welcome::WelcomeState::failed(error.clone()));
                         if viewer.page == pages::Page::Comparison {
                             viewer.page = pages::Page::Welcome;
@@ -514,8 +542,24 @@ impl Viewer {
         cx.notify();
     }
 
+    pub(super) fn snapshot_arguments(&self) -> Arguments {
+        let mut arguments = self.arguments.clone();
+        if let Some(snapshot) = &self.ssh_snapshot {
+            arguments.directory = Some(snapshot.root());
+        }
+        arguments
+    }
+
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_hosted_review() {
+        if self.arguments.ssh.is_some() && !self.is_hosted_review() {
+            if self.requests.ssh.is_none() {
+                let preferred = self.selected_path();
+                if self.is_welcome() {
+                    self.page = pages::Page::Comparison;
+                }
+                self.load_repository(preferred, window, cx);
+            }
+        } else if self.is_hosted_review() {
             self.update_hosted_review(window, cx);
         } else {
             self.refresh_live(window, cx);

@@ -95,9 +95,9 @@ jw diff /path/to/before /path/to/after    # two directory trees
 
 You can also open repositories or compare files from the welcome page.
 Ctrl+R searches your recent repositories. Reopening a repository focuses its
-existing window; Command+Enter in the recent picker opens a separate window.
-On Linux, use Ctrl+Shift+R for recents and Ctrl in place of Command in shortcuts.
-Other repositories open additional windows in the same application.
+existing window. In the recent picker, Cmd+Enter on macOS or Ctrl+Enter on
+Linux and Windows opens a separate window. Other repositories open additional
+windows in the same application.
 
 A repository opens to the current-work overview. In plain Git, this compares the
 working tree (including staged, unstaged and untracked changes) with the common
@@ -120,27 +120,42 @@ with guarded restoration. These actions are disabled by default.
 See the [usage guide](docs/usage.md) for comparison behavior, live updates, and
 integration with `jj diff` and `git difftool`.
 
+## Review a Git repository over SSH
+
+Choose **Open SSH repository…** from the command palette or run:
+
+```sh
+jw --ssh 'devbox:~/src/project'
+```
+
+Use an SSH hostname or config alias that already accepts key-based sign-in
+and whose host key is trusted on this machine. Jaywalk downloads a temporary
+read-only Git snapshot with history and working changes. Refresh captures a
+new snapshot. This preview supports plain Git and limits transfers to a 512 MiB
+history bundle and 64 MiB of working changes.
+
 ## Get around
 
-| Action | macOS shortcut |
-| --- | --- |
-| Find any file in the selected revision | Cmd+P |
-| Command palette | Cmd+Shift+P |
-| Recent repositories | Ctrl+R |
-| Previous / next change | Cmd+Up / Cmd+Down |
-| Previous / next file | Cmd+[ / Cmd+] |
-| Previous / next history entry | Cmd+Shift+[ / Cmd+Shift+] |
-| Back / forward through visited views | Cmd+Option+Left / Cmd+Option+Right |
-| All changes | Cmd+Shift+B |
-| Settings | Cmd+, |
+| Action | macOS shortcut | Linux / Windows shortcut |
+| --- | --- | --- |
+| Find any file in the selected revision | Cmd+Shift+P | Ctrl+Shift+P |
+| Command palette | Cmd+P | Ctrl+P |
+| Recent repositories | Ctrl+R | Ctrl+R |
+| Previous / next change | Cmd+Up / Cmd+Down | Ctrl+Up / Ctrl+Down |
+| Previous / next file | Cmd+[ / Cmd+] | Ctrl+[ / Ctrl+] |
+| Previous / next history entry | Cmd+Shift+[ / Cmd+Shift+] | Ctrl+Alt+Up / Ctrl+Alt+Down |
+| Back / forward through visited views | Cmd+Option+Left / Cmd+Option+Right | Ctrl+Alt+Left / Ctrl+Alt+Right |
+| All changes | Cmd+Shift+B | Ctrl+Shift+B |
+| Settings | Cmd+, | Ctrl+, |
 
 All shortcuts are remappable. The [keybindings guide](docs/keybindings.md)
 lists every command, its defaults, and how to customize application and widget bindings.
 
 ## Make it yours
 
-Cmd+, opens `~/.config/jaywalk/config.toml`. Settings apply live; invalid edits
-keep the last working configuration. With `XDG_CONFIG_HOME`, configuration lives
+Open Settings with the shortcut above. Use **Edit TOML…** to edit
+`~/.config/jaywalk/config.toml`. Settings apply live, and invalid edits keep
+the last working configuration. With `XDG_CONFIG_HOME`, configuration lives
 under `$XDG_CONFIG_HOME/jaywalk/` instead.
 
 Keybinding overrides live in a separate TOML file, selected from the config:
