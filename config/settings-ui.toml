@@ -814,12 +814,12 @@ kind = "boolean"
 [[setting]]
 key = "diff.algorithm"
 title = "Algorithm"
-description = "Viewer defaults and comparison presentation; original source bytes are preserved. Line matching: \"myers\" or \"patience\"."
+description = "Choose how matching lines are found. Histogram can improve alignment in repetitive code."
 category = "diff"
 section = "Comparison"
 section_order = 1
 kind = "choice"
-choices = ["myers", "patience"]
+choices = ["myers", "patience", "histogram"]
 
 [[setting]]
 key = "diff.whitespace"

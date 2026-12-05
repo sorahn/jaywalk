@@ -69,7 +69,7 @@ fn every_policy_covers_each_original_row_once_and_preserves_byte_ranges() {
         ("\nold\n\n", "new\n\n\n"),
         ("a\rb\nlast\r", "a\rc\nlast\r\n"),
     ];
-    for algorithm in [Algorithm::Myers, Algorithm::Patience] {
+    for algorithm in [Algorithm::Myers, Algorithm::Patience, Algorithm::Histogram] {
         for whitespace in [
             Whitespace::Exact,
             Whitespace::IgnoreTrailing,
@@ -117,6 +117,32 @@ fn every_policy_covers_each_original_row_once_and_preserves_byte_ranges() {
         }
     }
 }
+#[test]
+fn histogram_anchors_rare_lines_in_both_alignment_and_patch() {
+    use jaywalk::diff_model::full_patch;
+
+    let before = "repeat\nrepeat\nrepeat\nanchor\n";
+    let after = "anchor\nrepeat\nrepeat\nrepeat\n";
+    for whitespace in [Whitespace::Exact, Whitespace::IgnoreTrailing] {
+        let options = ComparisonOptions {
+            whitespace,
+            ..Default::default()
+        };
+        let diff = FileDiff::with_options(before, after, Algorithm::Histogram, options);
+        assert!(
+            diff.blocks
+                .iter()
+                .any(|block| { !block.changed && block.before == (3..4) && block.after == (0..1) })
+        );
+    }
+    let patch = full_patch(before, after, Algorithm::Histogram, "a/file", "b/file");
+    assert!(patch.contains("-repeat\n-repeat\n-repeat\n anchor\n+repeat\n+repeat\n+repeat\n"));
+    assert!(
+        full_patch("", "尾", Algorithm::Histogram, "/dev/null", "b/file")
+            .contains("@@ -0,0 +1 @@\n+尾\n\\ No newline at end of file\n")
+    );
+}
+
 #[test]
 fn diff_defaults_and_live_config_values_are_typed_and_color_settings_are_adaptive() {
     use jaywalk::settings::Settings;

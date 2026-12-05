@@ -22,6 +22,8 @@ toml = "1.2"
 # Preserve comments when the palette changes keyboard.profile.
 toml_edit = "0.25"
 similar = "2.7"
+# Use Histogram on our LF-delimited line keys and keep the existing patch formatter.
+imara-diff = { version = "0.2", default-features = false }
 tree-sitter = "0.26.13"
 gpui-kit = { version = "=0.10.0", features = ["tree-sitter-languages"] }
 notify = "8.2.2"

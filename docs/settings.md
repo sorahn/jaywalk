@@ -807,16 +807,14 @@ or inaccessible endpoint repositories can prevent opening historical reviews.
 
 ## Diff algorithm
 
-`diff.algorithm` defaults to `"myers"` and accepts `"myers"`, `"patience"`. It applies to line matching in Fluid, side-by-side, inline and overview,
+`diff.algorithm` defaults to `"myers"` and accepts `"myers"`, `"patience"`, and `"histogram"`. It applies to line matching in Fluid, side-by-side, inline and overview,
 for local and hosted comparisons alike. An edit reloads the displayed file and
 rebuilds the overview using the same pinned contents and revisions; it performs
 no Git fetch or PR version update. Intraline word highlights retain their
 existing matching policy. Patience can improve alignment around unique lines
-in reordered code. Myers
-remains the default. LCS is excluded after poor repetitive-file trial results.
-Histogram, Git's minimal policy and indentation-aware
-hunk shifting are not options in the current `similar` backend. Algorithm
-selection does not ignore whitespace differences.
+in reordered code. Histogram uses rare matching lines as anchors and is implemented with `imara-diff`.
+Myers remains the default. Whitespace handling is controlled by the comparison
+options.
 
 ## Read-only PR status
 

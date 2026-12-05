@@ -1997,7 +1997,7 @@ fn carriage_returns_preserve_source_selection_in_all_diff_modes(cx: &mut TestApp
         ("same\n", "same\r\n"),
     ] {
         fixture.replace(before, after);
-        for algorithm in [Algorithm::Myers, Algorithm::Patience] {
+        for algorithm in [Algorithm::Myers, Algorithm::Patience, Algorithm::Histogram] {
             cx.update(|window, app| {
                 viewer.update(app, |v, cx| {
                     v.settings.diff.algorithm = algorithm;
